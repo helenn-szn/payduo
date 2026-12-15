@@ -1,0 +1,23 @@
+{
+  "name": "payduo",
+  "version": "0.3.0",
+  "description": "PayDuo: safe payments for both buyer and seller, built on Fiber Network",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "mock": "node scripts/mock-fiber.js",
+    "selftest": "node scripts/selftest.js",
+    "check-nodes": "node scripts/check-nodes.js",
+    "demo-flow": "node scripts/demo-flow.js",
+    "connect-nodes": "node scripts/connect-nodes.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@noble/hashes": "^1.8.2",
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4"
+  },
+  "license": "MIT"
+}

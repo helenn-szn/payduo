@@ -1,0 +1,316 @@
+// PayDuo API server.
+// Start with: npm start   (reads config.json, or config.example.json if there is none)
+//
+// Who can do what is decided by a secret KEY sent with each request
+// (header "x-payduo-key", or ?key=... in the URL):
+//   - the seller key and the buyer key are created with each order
+//   - the reviewer key is set in config.json
+// and a WALLET key (header "x-payduo-wallet") from logging in with a username and PIN.
+// See API.md for every endpoint.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const express = require('express');
+const QRCode = require('qrcode');
+const { Store } = require('./src/store');
+const { WalletRegistry, WalletService, publicWallet } = require('./src/wallets');
+const { WalletHost } = require('./src/wallet-host');
+const { Engine, publicView, roleFor, httpError } = require('./src/engine');
+
+function loadConfig() {
+  const file =
+    process.env.PAYDUO_CONFIG || (fs.existsSync(path.join(__dirname, 'config.json')) ? 'config.json' : 'config.example.json');
+  const config = JSON.parse(fs.readFileSync(path.resolve(__dirname, file), 'utf8'));
+  config.file = file;
+  // Secrets can come from the environment (Fly.io secrets) instead of the file.
+  if (process.env.PORT) config.port = Number(process.env.PORT);
+  if (process.env.REVIEWER_KEY) config.reviewerKey = process.env.REVIEWER_KEY;
+  if (process.env.WALLET_PASSWORD) config.walletHost = { ...(config.walletHost || {}), password: process.env.WALLET_PASSWORD };
+  return config;
+}
+
+// Fire-and-forget webhook so another service (WhatsApp, SMS, email) can tell people what happened.
+function makeNotifier(config) {
+  if (!config.webhookUrl) return () => {};
+  return (event) => {
+    fetch(config.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(event) }).catch(
+      (err) => console.error('webhook failed:', err.message)
+    );
+  };
+}
+
+const ALLOWED_UPLOADS = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/heic': '.heic',
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/webm': '.webm',
+  'application/pdf': '.pdf',
+};
+
+function createApp(config) {
+  const dataDir = process.env.PAYDUO_DATA_DIR || path.join(__dirname, 'data');
+  const uploadsDir = path.join(dataDir, 'uploads');
+  const store = new Store(path.join(dataDir, 'orders.json'));
+  const registry = new WalletRegistry(config);
+  const wallets = new WalletService({ store, registry, config });
+  const host = new WalletHost({ config, store, registry, dataDir });
+  wallets.host = host;
+  host.onReady = (user) => wallets.claimTestCkb(user.id);
+  const webhook = makeNotifier(config);
+  const notify = (event, order) => {
+    wallets.recordOrderEvent(event, order);
+    webhook(event);
+  };
+  const engine = new Engine({ store, wallets: registry, config, notify });
+  const maxUploadMb = config.maxUploadMb || 25;
+
+  const app = express();
+  app.use(express.json({ limit: `${Math.ceil(maxUploadMb * 1.4)}mb` })); // base64 uploads are ~1.37x bigger
+  app.use((req, res, next) => {
+    // Let a separately hosted frontend call this API.
+    res.setHeader('Access-Control-Allow-Origin', config.corsOrigin || '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-payduo-key, x-payduo-seller-token, x-payduo-wallet');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+  });
+  app.use('/uploads', express.static(uploadsDir));
+  app.use(express.static(path.join(__dirname, 'public')));
+
+  const keyOf = (req) => req.get('x-payduo-key') || req.query.key || null;
+  const walletKeyOf = (req) => req.get('x-payduo-wallet') || req.query.wallet || null;
+  const optionalWallet = (req) => wallets.fromKey(walletKeyOf(req));
+  const needWallet = (req) => {
+    const w = optionalWallet(req);
+    if (!w) throw httpError(401, 'Please log in to your PayDuo wallet.');
+    return w;
+  };
+
+  const load = (req, roles) => {
+    const order = store.getOrder(req.params.id);
+    if (!order) throw httpError(404, 'Order not found');
+    const role = roleFor(order, keyOf(req), config);
+    if (!role) throw httpError(403, 'This link is not valid for this order.');
+    if (roles && !roles.includes(role)) throw httpError(403, `Only the ${roles.join(' or ')} can do this.`);
+    return { order, role };
+  };
+
+  const send = (res, data, status = 200) => res.status(status).json(data);
+  const route = (fn) => async (req, res) => {
+    try {
+      const out = await fn(req, res);
+      if (!res.headersSent) send(res, out);
+    } catch (err) {
+      if (!err.status) console.error(err);
+      send(res, { error: err.message }, err.status || 500);
+    }
+  };
+
+  // After any action, return the order as this viewer may see it.
+  const act = (roles, fn) =>
+    route(async (req) => {
+      const { role } = load(req, roles);
+      const order = await fn(req, role);
+      return publicView(order, role);
+    });
+
+  // ----- Health -----
+  app.get('/api/health', route(async () => {
+    const check = async (client) => {
+      try {
+        const info = await client.nodeInfo();
+        return { ok: true, name: info.node_name || null, version: info.version, pubkey: info.pubkey };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    };
+    const nodes = {};
+    for (const w of registry.list()) nodes[w.id] = { ...(await check(w.client)), name: w.name, handle: w.handle };
+    const bank = wallets.bank ? await check(wallets.bank.client) : { ok: false, error: 'not set up' };
+    const allOk = Object.values(nodes).every((n) => n.ok);
+    return { ok: allOk, wallets: nodes, bankDesk: bank, currency: config.currency, network: config.network || 'testnet', timings: config.timings };
+  }));
+
+  // ----- Create an order (seller) -----
+  app.post('/api/orders', route(async (req) => {
+    const me = needWallet(req);
+    const order = await engine.createOrder({ ...req.body, sellerWalletId: me.id, sellerToken: req.get('x-payduo-seller-token') || req.body.sellerToken });
+    return {
+      order: publicView(order, 'seller'),
+      sellerKey: order.keys.seller,
+      buyerKey: order.keys.buyer,
+      sellerToken: order.sellerToken,
+    };
+  }));
+
+  // ----- Read -----
+  app.get('/api/orders/:id', route(async (req) => {
+    const { order, role } = load(req);
+    // The seller gets the buyer's key too, so they can share the buyer's link.
+    return { ...publicView(order, role), ...(role === 'seller' ? { buyerKey: order.keys.buyer } : {}) };
+  }));
+
+  // QR code for payment requests and links (SVG).
+  app.get('/api/qr', route(async (req, res) => {
+    const text = String(req.query.text || '').slice(0, 2000);
+    if (!text) throw httpError(400, 'Nothing to encode.');
+    const svg = await QRCode.toString(text, { type: 'svg', margin: 1, color: { dark: '#000000', light: '#ffffff' } });
+    res.type('image/svg+xml').send(svg);
+  }));
+
+  // Demo logins shown on the login screen (only if showDemoLogins is on in config).
+  app.get('/api/demo-accounts', route(async () =>
+    config.showDemoLogins === false ? [] : registry.list().map((w) => ({ username: w.handle, name: w.name, pin: w.pin }))
+  ));
+
+  // A seller's own orders (the seller token is returned when they create their first order).
+  app.get('/api/my/orders', route(async (req) => {
+    const tok = req.get('x-payduo-seller-token') || req.query.sellerToken;
+    if (!tok || !store.getSeller(tok)) throw httpError(403, 'Unknown seller token.');
+    return store
+      .allOrders()
+      .filter((o) => o.sellerToken === tok)
+      .map((o) => ({ ...publicView(o, 'seller'), sellerKey: o.keys.seller, buyerKey: o.keys.buyer }));
+  }));
+
+  // Reviewer: every order with an open dispute.
+  app.get('/api/disputes', route(async (req) => {
+    if (!config.reviewerKey || keyOf(req) !== config.reviewerKey) throw httpError(403, 'Reviewer key required.');
+    return store
+      .allOrders()
+      .filter((o) => o.stages.some((s) => s.status === 'disputed'))
+      .map((o) => publicView(o, 'reviewer'));
+  }));
+
+  // Public reputation, built from completed Fiber payments.
+  app.get('/api/reputation/:handle', route(async (req) => engine.reputation(req.params.handle)));
+
+  // ----- Deposit -----
+  // The buyer pays from their PayDuo wallet (the logged-in one, or the one linked to the order).
+  const payDeposit = act(['buyer'], (req) => engine.payDeposit(req.params.id, (optionalWallet(req) || {}).id));
+  app.post('/api/orders/:id/deposit/pay', payDeposit);
+  app.post('/api/orders/:id/deposit/pay-demo', payDeposit); // old name
+
+  // ----- Stages -----
+  app.post('/api/orders/:id/stages/:i/request', act(['seller'], (req) => engine.requestStage(req.params.id, req.params.i)));
+  const payStage = act(['buyer'], (req) => engine.payStage(req.params.id, req.params.i, (optionalWallet(req) || {}).id));
+  app.post('/api/orders/:id/stages/:i/pay', payStage);
+  app.post('/api/orders/:id/stages/:i/pay-demo', payStage); // old name
+  app.post('/api/orders/:id/stages/:i/ship', act(['seller'], (req) => engine.ship(req.params.id, req.params.i, req.body || {})));
+  app.post('/api/orders/:id/stages/:i/delivered', act(['seller', 'reviewer'], (req) => engine.markDelivered(req.params.id, req.params.i, req.body || {})));
+  app.post('/api/orders/:id/stages/:i/submit', act(['seller'], (req) => engine.submitWork(req.params.id, req.params.i, req.body || {})));
+  app.post('/api/orders/:id/stages/:i/approve', act(['buyer'], (req) => engine.approve(req.params.id, req.params.i)));
+  app.post('/api/orders/:id/stages/:i/problem', act(['buyer'], (req) => engine.openProblem(req.params.id, req.params.i, req.body || {})));
+  app.post('/api/orders/:id/stages/:i/respond', act(['seller'], (req) => engine.respond(req.params.id, req.params.i, req.body || {})));
+  app.post('/api/orders/:id/stages/:i/resolve', act(['reviewer'], (req) => engine.resolve(req.params.id, req.params.i, req.body || {})));
+
+  // ----- Cancel (only while no money is locked) -----
+  app.post('/api/orders/:id/cancel', act(['seller', 'buyer'], (req, role) => engine.cancel(req.params.id, role)));
+
+  // ----- Wallet -----
+
+  app.post('/api/login', route(async (req) => wallets.login((req.body || {}).username, (req.body || {}).pin)));
+  app.get('/api/signup', route(async () => wallets.signupInfo()));
+  app.post('/api/wallet/setup/activate', route(async (req) => {
+    const me = needWallet(req);
+    const u = store.data.users[me.id];
+    if (!u) throw httpError(400, 'This wallet is already active.');
+    host.activate(u);
+    return { setup: u.setup };
+  }));
+  app.post('/api/wallet/test-ckb', route(async (req) => wallets.claimTestCkb(needWallet(req).id)));
+  app.post('/api/wallet/setup/retry', route(async (req) => {
+    const me = needWallet(req);
+    const u = store.data.users[me.id];
+    if (!u) throw httpError(400, 'This wallet does not need setting up.');
+    host.retry(u);
+    return { setup: u.setup };
+  }));
+  // For the team: how sign-up wallets are made, and PayDuo's starter-CKB account to fund from the faucet.
+  app.get('/api/admin/host', route(async (req) => {
+    if (!config.reviewerKey || keyOf(req) !== config.reviewerKey) throw httpError(403, 'Reviewer key required.');
+    return host.status();
+  }));
+  app.post('/api/signup', route(async (req) => wallets.signup(req.body || {})));
+
+  // Look someone up before sending to them.
+  app.get('/api/users/:handle', route(async (req) => {
+    const w = registry.find(req.params.handle);
+    if (!w) throw httpError(404, 'No PayDuo user with that username.');
+    return publicWallet(w);
+  }));
+
+  app.get('/api/wallet', route(async (req) => {
+    const me = needWallet(req);
+    return { wallet: publicWallet(me), setup: me.setup || { status: 'ready' }, balance: await wallets.balance(me.id) };
+  }));
+  app.get('/api/wallet/activity', route(async (req) => wallets.activity(needWallet(req).id)));
+  app.post('/api/wallet/receive', route(async (req) => wallets.receive(needWallet(req).id, req.body || {})));
+  app.post('/api/wallet/send', route(async (req) => wallets.send(needWallet(req).id, req.body || {})));
+  app.post('/api/wallet/withdraw/chain', route(async (req) => wallets.withdrawToChain(needWallet(req).id, req.body || {})));
+
+  // Every order this wallet is in, as seller or buyer, with the right key for each.
+  app.get('/api/wallet/orders', route(async (req) => {
+    const me = needWallet(req);
+    return store
+      .allOrders()
+      .filter((o) => o.sellerWalletId === me.id || o.buyerWalletId === me.id)
+      .map((o) => {
+        const role = o.sellerWalletId === me.id ? 'seller' : 'buyer';
+        return { ...publicView(o, role), myKey: o.keys[role], ...(role === 'seller' ? { buyerKey: o.keys.buyer } : {}) };
+      });
+  }));
+
+  // Bank: the naira side is simulated; the CKB side is a real Fiber payment to the partner's node.
+  app.get('/api/bank', route(async () => ({ ...wallets.bankInfo(), usdPerCkb: config.usdPerCkb || null, testCkb: (config.testCkb && config.testCkb.amountCkb) || 1000, starterCkb: (config.walletHost || {}).starterCkb || 200 })));
+  app.post('/api/bank/quote', route(async (req) => wallets.quote(req.body || {})));
+  app.post('/api/bank/resolve', route(async (req) => wallets.resolveAccount(req.body || {})));
+  app.post('/api/wallet/withdraw/bank', route(async (req) => wallets.withdrawToBank(needWallet(req).id, req.body || {})));
+  app.post('/api/wallet/topup', route(async (req) => wallets.startTopUp(needWallet(req).id, req.body || {})));
+  app.post('/api/wallet/topup/:ref/confirm', route(async (req) => wallets.confirmTopUp(needWallet(req).id, req.params.ref)));
+
+  // ----- Evidence upload (photos, videos, PDFs) -----
+  // Body: { "filename": "unboxing.mp4", "dataUrl": "data:video/mp4;base64,...." }
+  app.post('/api/orders/:id/evidence', route(async (req) => {
+    const { order, role } = load(req, ['seller', 'buyer']);
+    const m = /^data:([\w/+.-]+);base64,(.+)$/s.exec(String((req.body || {}).dataUrl || ''));
+    if (!m) throw httpError(400, 'Send the file as a base64 data URL.');
+    const ext = ALLOWED_UPLOADS[m[1]];
+    if (!ext) throw httpError(400, 'Only photos (JPG, PNG, WEBP, HEIC), videos (MP4, MOV, WEBM) or PDFs.');
+    const bytes = Buffer.from(m[2], 'base64');
+    if (bytes.length > maxUploadMb * 1024 * 1024) throw httpError(413, `File is larger than ${maxUploadMb} MB.`);
+    const dir = path.join(uploadsDir, order.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const name = `${Date.now()}-${role}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+    fs.writeFileSync(path.join(dir, name), bytes);
+    return { url: `/uploads/${order.id}/${name}`, type: m[1], bytes: bytes.length, uploadedBy: role };
+  }));
+
+  // Every other page is the app itself (it reads the address and shows the right screen).
+  app.get(/^\/(?!api\/|uploads\/).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+  return { app, engine, store, wallets, registry, host };
+}
+
+if (require.main === module) {
+  const config = loadConfig();
+  const { app, engine, host } = createApp(config);
+  host.startAll().catch((err) => console.error(err.message));
+  process.on('SIGINT', () => { host.stopAll(); process.exit(0); });
+  if ((config.walletHost || {}).mode === 'fnn') {
+    host.status().then((s) => console.log(`Sign-up wallets: starter CKB comes from ${s.funderAddress} (${s.funderCkb ?? '?'} CKB). Fund it from https://faucet.nervos.org/`)).catch(() => {});
+  }
+  setInterval(() => engine.tick(), (config.timings.tickSeconds || 5) * 1000);
+  app.listen(config.port, () => {
+    console.log(`PayDuo API is running: http://localhost:${config.port}`);
+    console.log(`Using ${config.file}. Wallets: ${(config.wallets || []).map((w) => `${w.handle} -> ${w.rpcUrl}`).join(', ')}`);
+    if (!config.reviewerKey || /demo|change/i.test(config.reviewerKey))
+      console.log('Warning: set your own "reviewerKey" in config.json before letting anyone else use this.');
+  });
+}
+
+module.exports = { createApp, loadConfig };

@@ -1,0 +1,24 @@
+# Fly.io settings for PayDuo. Change "app" to the name you pick in "fly launch".
+app = "payduo-helen"
+primary_region = "lhr"
+
+[build]
+
+[env]
+  PORT = "3000"
+
+[[mounts]]
+  source = "payduo_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  # PayDuo must keep running: it checks deal deadlines every few seconds and runs the Fiber nodes.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "2gb"

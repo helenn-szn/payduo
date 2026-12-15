@@ -1,0 +1,99 @@
+{
+  "port": 3000,
+  "network": "testnet",
+  "currency": "Fibt",
+  "reviewerKey": "change-this-reviewer-key",
+  "wallets": [
+    {
+      "id": "tolu",
+      "name": "Tolu's Couture",
+      "handle": "@tolucouture",
+      "rpcUrl": "http://127.0.0.1:8227",
+      "pin": "1111"
+    },
+    {
+      "id": "ada",
+      "name": "Ada Obi",
+      "handle": "@ada",
+      "rpcUrl": "http://127.0.0.1:8237",
+      "pin": "2222"
+    }
+  ],
+  "bankDesk": {
+    "partnerName": "Demo payout partner",
+    "rpcUrl": "http://127.0.0.1:8247",
+    "ngnPerCkb": 10,
+    "feePercent": 1,
+    "topUpBank": "Demo Bank (simulated)",
+    "topUpAccount": "0123456789",
+    "banks": [
+      {
+        "code": "044",
+        "name": "Access Bank"
+      },
+      {
+        "code": "011",
+        "name": "First Bank"
+      },
+      {
+        "code": "058",
+        "name": "GTBank"
+      },
+      {
+        "code": "033",
+        "name": "UBA"
+      },
+      {
+        "code": "057",
+        "name": "Zenith Bank"
+      },
+      {
+        "code": "999992",
+        "name": "OPay"
+      },
+      {
+        "code": "999991",
+        "name": "PalmPay"
+      },
+      {
+        "code": "50515",
+        "name": "Moniepoint"
+      },
+      {
+        "code": "50211",
+        "name": "Kuda"
+      }
+    ]
+  },
+  "webhookUrl": "",
+  "corsOrigin": "*",
+  "maxUploadMb": 25,
+  "timings": {
+    "invoiceExpirySeconds": 86400,
+    "shipDeadlineSeconds": 432000,
+    "workDeadlineSeconds": 604800,
+    "checkWindowSeconds": 259200,
+    "lockSeconds": 1209600,
+    "safetyMarginSeconds": 7200,
+    "tickSeconds": 5
+  },
+  "signup": {
+    "enabled": true
+  },
+  "walletHost": {
+    "mode": "mock",
+    "firstPort": 8300,
+    "starterCkb": 200,
+    "channelCkb": 300,
+    "fnnPath": "C:\\fiber-hub\\fnn.exe",
+    "configTemplate": "C:\\fiber-hub\\config.yml",
+    "ckbCliPath": "C:\\fiber-hub\\ckb-cli.exe",
+    "ckbRpcUrl": "https://testnet.ckb.dev/",
+    "baseDir": "C:\\payduo-wallets",
+    "password": "choose-a-strong-password"
+  },
+  "usdPerCkb": 0.0008,
+  "testCkb": {
+    "amountCkb": 1000
+  }
+}

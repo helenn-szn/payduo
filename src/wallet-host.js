@@ -1,0 +1,297 @@
+// Creates a brand-new Fiber wallet (its own Fiber node) for every person who signs up.
+//
+// For each new user, step by step:
+//   1. starting:   make a new CKB key, write a node config with free ports, start the Fiber node
+//      needs_funding: waits for the user to tap "Add CKB" in the app
+//   2. funding:    send the wallet a little starter CKB on the CKB chain (a new Fiber wallet needs
+//                  about 100 CKB of its own before it can join a payment channel)
+//   3. connecting: the hub connects to the new wallet and opens a payment channel to it
+//   4. ready
+//
+// Mode "fnn" runs real Fiber nodes on this computer. Mode "mock" asks the pretend Fiber server
+// (npm run mock) for a new pretend node instead, for testing.
+
+const fs = require('fs');
+const path = require('path');
+const { spawn, execFile } = require('child_process');
+const { FiberClient, ckbToHex, hexToCkb } = require('./fiber');
+const { newKey, localAddress } = require('./ckb-keys');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const READY = new Set(['ChannelReady', 'CHANNEL_READY']);
+
+class WalletHost {
+  constructor({ config, store, registry, dataDir }) {
+    this.config = config;
+    this.store = store;
+    this.registry = registry;
+    this.opts = {
+      mode: 'mock',
+      firstPort: 8300,
+      starterCkb: 200,
+      channelCkb: 300,
+      ckbRpcUrl: 'https://testnet.ckb.dev/',
+      network: config.network || 'testnet',
+      ...(config.walletHost || {}),
+    };
+    this.dataDir = dataDir;
+    this.procs = new Map();
+    this.hub = config.bankDesk && config.bankDesk.rpcUrl ? new FiberClient(config.bankDesk.rpcUrl, 'hub') : null;
+  }
+
+  enabled() {
+    return Boolean(this.config.signup && this.config.signup.enabled !== false && this.hub);
+  }
+
+  users() {
+    return Object.values(this.store.data.users);
+  }
+
+  nextPort() {
+    const used = new Set(this.users().map((u) => u.rpcPort));
+    let p = this.opts.firstPort;
+    while (used.has(p)) p += 10;
+    return p;
+  }
+
+  setStep(user, status, extra = {}) {
+    user.setup = { ...(user.setup || {}), status, ...extra, at: Date.now() };
+    if (status !== 'failed') delete user.setup.error;
+    this.store.data.users[user.id] = user;
+    this.store.save();
+    const w = this.registry.get(user.id);
+    if (w) w.setup = user.setup;
+  }
+
+  // Start setting up a new user's wallet. Runs in the background; progress is saved on user.setup.
+  create(user) {
+    const port = this.nextPort();
+    user.rpcPort = port;
+    user.p2pPort = port + 1;
+    user.rpcUrl = `http://127.0.0.1:${port}`;
+    const key = newKey(this.opts.network);
+    user.ckbAddress = key.address;
+    user.lockArg = key.lockArg;
+    this.setStep(user, 'starting');
+    this.start(user, key.privHex).catch((err) => this.setStep(user, 'failed', { error: err.message }));
+    return user;
+  }
+
+  // The user taps "Add CKB" to activate: starter CKB, then the payment channel.
+  activate(user) {
+    const st = user.setup && user.setup.status;
+    if (st !== 'needs_funding' && st !== 'failed') return user;
+    this.setStep(user, user.setup.funded ? 'connecting' : 'funding');
+    this.fundAndConnect(user).catch((err) => this.setStep(user, 'failed', { error: err.message }));
+    return user;
+  }
+
+  retry(user) {
+    if (!user.setup || user.setup.status !== 'failed') return user;
+    if (!user.pubkey) {
+      this.setStep(user, 'starting');
+      this.start(user, null).catch((err) => this.setStep(user, 'failed', { error: err.message }));
+      return user;
+    }
+    return this.activate(user);
+  }
+
+  client(user) {
+    return new FiberClient(user.rpcUrl, `${user.name}'s wallet`);
+  }
+
+  // 1. Start the user's own Fiber node.
+  async start(user, privHex) {
+    if (this.opts.mode === 'mock') {
+      await this.hub.call('mock_add_node', { name: user.id, port: user.rpcPort });
+    } else {
+      this.writeNodeFiles(user, privHex);
+      this.startNode(user);
+    }
+    const info = await this.waitFor(async () => this.client(user).nodeInfo(), 90, 'The wallet did not start.');
+    user.pubkey = info.pubkey;
+    this.setStep(user, 'needs_funding');
+  }
+
+  // 2 and 3. Starter CKB on chain, then the hub opens a payment channel to the wallet.
+  async fundAndConnect(user) {
+    const client = this.client(user);
+    const info = await client.nodeInfo();
+    if (!user.setup.funded) {
+      if (this.opts.mode !== 'mock') {
+        await this.sendStarterCkb(user.ckbAddress);
+        await this.waitFor(async () => (await this.chainCapacity(user.lockArg)) >= this.opts.starterCkb, 600, 'The starter CKB did not arrive in 10 minutes.', 10);
+      } else {
+        await sleep(800);
+      }
+      this.setStep(user, 'connecting', { funded: true });
+    }
+    const hasReady = async () => ((await client.listChannels()).channels || []).some((c) => READY.has(c.state && c.state.state_name));
+    if (!(await hasReady())) {
+      if (this.opts.mode !== 'mock') {
+        await this.hub.call('connect_peer', { address: localAddress(info, user.p2pPort) });
+        await sleep(3000);
+        await this.hub.call('open_channel', { pubkey: info.pubkey, funding_amount: ckbToHex(this.opts.channelCkb), public: true });
+      }
+      await this.waitFor(hasReady, 1200, 'The payment channel was not ready after 20 minutes.', 10);
+    }
+    this.setStep(user, 'ready');
+    // The user's first CKB to spend (what they asked for when they tapped "Add CKB").
+    if (this.onReady) await this.onReady(user).catch((err) => console.error(`First CKB for ${user.handle} failed: ${err.message}`));
+  }
+
+  async waitFor(fn, seconds, message, everySec = 2) {
+    const until = Date.now() + seconds * 1000;
+    let lastErr = null;
+    while (Date.now() < until) {
+      try {
+        const v = await fn();
+        if (v) return v;
+      } catch (err) {
+        lastErr = err;
+      }
+      await sleep(everySec * 1000);
+    }
+    throw new Error(message + (lastErr ? ` (${lastErr.message})` : ''));
+  }
+
+  // ---------- real Fiber nodes ----------
+
+  nodeDir(user) {
+    return path.join(this.opts.baseDir || path.join(this.dataDir, 'wallets'), user.id);
+  }
+
+  writeNodeFiles(user, privHex) {
+    const dir = this.nodeDir(user);
+    fs.mkdirSync(path.join(dir, 'ckb'), { recursive: true });
+    const keyFile = path.join(dir, 'ckb', 'key');
+    if (privHex && !fs.existsSync(keyFile)) fs.writeFileSync(keyFile, privHex + '\n', { mode: 0o600 });
+    if (!this.opts.configTemplate) throw new Error('walletHost.configTemplate is not set in config.json.');
+    let yml = fs.readFileSync(this.opts.configTemplate, 'utf8');
+    yml = yml.replace(/(\/ip4\/[0-9.]+\/tcp\/)8228/g, `$1${user.p2pPort}`).replace(/127\.0\.0\.1:8227/g, `127.0.0.1:${user.rpcPort}`);
+    fs.writeFileSync(path.join(dir, 'config.yml'), yml);
+  }
+
+  startNode(user) {
+    if (this.procs.has(user.id)) return;
+    if (!this.opts.fnnPath || !fs.existsSync(this.opts.fnnPath)) throw new Error('walletHost.fnnPath does not point to fnn.exe.');
+    if (!this.opts.password) throw new Error('walletHost.password is not set in config.json.');
+    const dir = this.nodeDir(user);
+    const log = fs.openSync(path.join(dir, 'node.log'), 'a');
+    const child = spawn(this.opts.fnnPath, ['-c', path.join(dir, 'config.yml'), '-d', dir], {
+      cwd: dir,
+      env: { ...process.env, FIBER_SECRET_KEY_PASSWORD: this.opts.password, RUST_LOG: 'info' },
+      stdio: ['ignore', log, log],
+      windowsHide: true,
+    });
+    child.on('exit', () => this.procs.delete(user.id));
+    this.procs.set(user.id, child);
+  }
+
+  // After a restart of PayDuo, start every signed-up user's node again.
+  async startAll() {
+    if (this.opts.mode === 'mock') return;
+    for (const u of this.users()) {
+      try {
+        await new FiberClient(u.rpcUrl, 'wallet').nodeInfo();
+      } catch {
+        try {
+          this.startNode(u);
+        } catch (err) {
+          console.error(`Could not start ${u.handle}'s wallet: ${err.message}`);
+        }
+      }
+      if (u.setup && !['ready', 'failed', 'needs_funding'].includes(u.setup.status)) {
+        u.setup.status = 'failed'; // was interrupted by the restart: carry on where it stopped
+        this.retry(u);
+      }
+    }
+  }
+
+  stopAll() {
+    for (const c of this.procs.values()) c.kill();
+  }
+
+  // ---------- starter CKB (from PayDuo's funding account) ----------
+
+  funderKeyPath() {
+    return this.opts.funderKeyPath || path.join(this.dataDir, 'funder.key');
+  }
+
+  funder() {
+    const p = this.funderKeyPath();
+    if (!fs.existsSync(p)) {
+      const k = newKey(this.opts.network);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, k.privHex + '\n', { mode: 0o600 });
+    }
+    const { lockArgFromPrivkey } = require('./ckb-keys');
+    const { scriptToAddress } = require('./ckb-address');
+    const lockArg = lockArgFromPrivkey(fs.readFileSync(p, 'utf8').trim());
+    return { lockArg, address: scriptToAddress(lockArg, this.opts.network === 'mainnet' ? 'ckb' : 'ckt') };
+  }
+
+  sendStarterCkb(toAddress) {
+    if (!this.opts.ckbCliPath) throw new Error('walletHost.ckbCliPath is not set in config.json.');
+    this.funder();
+    const args = ['--url', this.opts.ckbRpcUrl, 'wallet', 'transfer', '--privkey-path', this.funderKeyPath(), '--to-address', toAddress, '--capacity', String(this.opts.starterCkb)];
+    return new Promise((resolve, reject) => {
+      execFile(this.opts.ckbCliPath, args, { timeout: 120000, windowsHide: true }, (err, stdout, stderr) => {
+        if (err) reject(new Error(`Sending starter CKB failed: ${(stderr || stdout || err.message).toString().trim().slice(0, 300)}`));
+        else resolve(stdout.toString().trim());
+      });
+    });
+  }
+
+  async chainCapacity(lockArg) {
+    const r = await fetch(this.opts.ckbRpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 1,
+        jsonrpc: '2.0',
+        method: 'get_cells_capacity',
+        params: [{ script: { code_hash: '0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8', hash_type: 'type', args: lockArg }, script_type: 'lock' }],
+      }),
+    });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error.message);
+    return j.result ? hexToCkb(j.result.capacity) : 0;
+  }
+
+  async status() {
+    const out = { mode: this.opts.mode, signupEnabled: this.enabled(), users: this.users().length };
+    if (this.opts.mode !== 'mock') {
+      const f = this.funder();
+      out.funderAddress = f.address;
+      try {
+        out.funderCkb = await this.chainCapacity(f.lockArg);
+      } catch (err) {
+        out.funderError = err.message;
+      }
+      out.signupsLeft = Math.floor((out.funderCkb || 0) / (this.opts.starterCkb + 1));
+    }
+    // Each node's own CKB account (on chain): what to fund from the faucet.
+    const { scriptToAddress } = require('./ckb-address');
+    const prefix = this.opts.network === 'mainnet' ? 'ckb' : 'ckt';
+    const nodes = [['hub', this.hub], ...(this.config.wallets || []).map((w) => [w.handle, new FiberClient(w.rpcUrl, w.name)])];
+    out.nodes = [];
+    for (const [name, client] of nodes) {
+      if (!client) continue;
+      try {
+        const info = await client.nodeInfo();
+        const args = info.default_funding_lock_script && info.default_funding_lock_script.args;
+        const row = { name, running: true, address: args ? scriptToAddress(args, prefix) : null };
+        if (args && this.opts.mode !== 'mock') row.onChainCkb = await this.chainCapacity(args).catch(() => null);
+        const ch = await client.listChannels();
+        row.channels = (ch.channels || []).map((c) => ({ state: c.state && c.state.state_name, ckb: hexToCkb(c.local_balance) }));
+        out.nodes.push(row);
+      } catch (err) {
+        out.nodes.push({ name, running: false, error: err.message });
+      }
+    }
+    return out;
+  }
+}
+
+module.exports = { WalletHost };
