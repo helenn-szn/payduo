@@ -1,4 +1,6 @@
-// Where the screens find the PayDuo backend.
-// On the Fly.io site or your own laptop the backend is the same site, so this stays empty.
-// On Vercel (screens only) it points to the Fly.io app. Change the address if your Fly app has another name.
-window.PAYDUO_API = /(\.fly\.dev|localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : 'https://payduo-helen.fly.dev';
+// Where the screens find the PayDuo back end.
+// Served from the PayDuo server itself (Azure, laptop): same address, so ''.
+// Served from Vercel: point at the Azure server.
+window.PAYDUO_API = /\.vercel\.app$/.test(location.hostname)
+  ? 'https://payduo-app.southafricanorth.cloudapp.azure.com'
+  : '';
