@@ -8,14 +8,16 @@
       "name": "Tolu's Couture",
       "handle": "@tolucouture",
       "rpcUrl": "http://127.0.0.1:8227",
-      "pin": "1111", "password": "tolu1111"
+      "pin": "1111",
+      "password": "tolu1111"
     },
     {
       "id": "ada",
       "name": "Ada Obi",
       "handle": "@ada",
       "rpcUrl": "http://127.0.0.1:8237",
-      "pin": "2222", "password": "ada22222"
+      "pin": "2222",
+      "password": "ada22222"
     }
   ],
   "bankDesk": {
@@ -69,10 +71,10 @@
   "maxUploadMb": 25,
   "timings": {
     "invoiceExpirySeconds": 86400,
-    "shipDeadlineSeconds": 432000,
-    "workDeadlineSeconds": 604800,
-    "checkWindowSeconds": 259200,
-    "lockSeconds": 1209600,
+    "shipDeadlineSeconds": 345600,
+    "workDeadlineSeconds": 432000,
+    "checkWindowSeconds": 172800,
+    "lockSeconds": 604800,
     "safetyMarginSeconds": 7200,
     "tickSeconds": 5
   },

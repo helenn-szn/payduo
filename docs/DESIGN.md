@@ -35,7 +35,9 @@ stage:  pending ─request─▶ awaiting_payment ─buyer pays (Received)─▶
         disputed, lock about to expire, no decision ───────────────▶ refunded
 ```
 
-Timers (testnet config): seller ships within 5 days, buyer checks within 3 days, a lock lives 14 days, and PayDuo acts 2 hours before a lock would expire on its own, so Fiber never decides by timeout. A background tick (every 5 seconds) applies the timer rules.
+Timers (testnet config): seller ships within 4 days (5 for work), buyer checks within 2 days, a lock lives 7 days, and PayDuo acts 2 hours before a lock would expire on its own, so Fiber never decides by timeout. A background tick (every 5 seconds) applies the timer rules.
+
+Why 7 days: Fiber 0.10 refuses any route whose held time, meaning the invoice's final expiry plus each hop's margin, exceeds its 14-day `tlc_expiry_limit`. We found this when 14-day locks stopped routing after the upgrade. Plain payments were unaffected.
 
 ## 3. Money rules (invariants)
 
