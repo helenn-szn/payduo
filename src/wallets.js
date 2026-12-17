@@ -63,9 +63,11 @@ class WalletRegistry {
     return (id && this.wallets.get(String(id))) || null;
   }
 
-  // Find a wallet by id, @handle or name.
+  // Find a wallet by 10-digit account number, id, @handle or name.
   find(text) {
     if (!text) return null;
+    const digits = String(text).replace(/[\s-]/g, '');
+    if (/^\d{10}$/.test(digits)) return this.list().find((w) => w.accountNo === digits) || null;
     const t = normHandle(text);
     return this.list().find((w) => w.id.toLowerCase() === t || normHandle(w.handle) === t || w.name.toLowerCase() === String(text).trim().toLowerCase()) || null;
   }
@@ -82,7 +84,15 @@ function hashPin(pin, salt) {
 }
 
 function publicWallet(w) {
-  return w ? { id: w.id, name: w.name, handle: w.handle } : null;
+  return w ? { id: w.id, name: w.name, handle: w.handle, accountNo: w.accountNo || null } : null;
+}
+
+// A random 10-digit account number, like a bank account number (never starts with 0).
+function newAccountNo(taken) {
+  for (;;) {
+    const n = String(1 + crypto.randomInt(9)) + String(crypto.randomInt(1e9)).padStart(9, '0');
+    if (!taken.has(n)) return n;
+  }
 }
 
 // ---------- Wallet actions ----------
@@ -93,8 +103,20 @@ class WalletService {
     this.registry = registry;
     this.config = config;
     for (const u of Object.values(store.data.users)) registry.add(u); // people who signed up
+    for (const w of registry.list()) this.giveAccountNo(w);
     const bank = config.bankDesk || {};
     this.bank = bank.rpcUrl ? { ...bank, client: new FiberClient(bank.rpcUrl, bank.partnerName || 'payout partner') } : null;
+  }
+
+  // Every wallet gets a 10-digit PayDuo account number, linked to its Fiber node. Kept in the store.
+  giveAccountNo(w) {
+    const nos = this.store.data.accountNos;
+    if (!nos[w.id]) {
+      nos[w.id] = newAccountNo(new Set(Object.values(nos)));
+      this.store.save();
+    }
+    w.accountNo = nos[w.id];
+    return w;
   }
 
   // --- logging in (demo: a short PIN per wallet, set in config.json) ---
@@ -141,7 +163,7 @@ class WalletService {
     this.host.create(user); // fills in rpcUrl and starts setting up the wallet in the background
     this.store.data.users[user.id] = user;
     this.store.save();
-    this.registry.add(user);
+    this.giveAccountNo(this.registry.add(user));
     return this.login(u, pin);
   }
 

@@ -35,6 +35,43 @@
   const naira = (ckb) => (state.bank && state.bank.ngnPerCkb ? '₦' + Math.round(ckb * state.bank.ngnPerCkb).toLocaleString('en-NG') : '');
   const initials = (name) => String(name || '?').replace(/^@/, '').split(/[\s']+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 
+  // 10-digit PayDuo account number, shown like 209 348 1765.
+  const acct = (n) => (n ? String(n).replace(/^(\d{3})(\d{3})(\d{4})$/, '$1 $2 $3') : '');
+
+  // Simulated bank transfer in naira: shows the account to pay into, then the vault
+  // sends the CKB over Fiber when the person taps "I've sent it". Then runs next().
+  async function bankSheet(amountCkb, title, next) {
+    const bank = await loadBank();
+    if (!bank.enabled) { toast('Bank transfer is not set up on this server.', true); return; }
+    const ngn = Math.ceil((amountCkb * bank.ngnPerCkb) / (1 - bank.feePercent / 100)) + 1;
+    const t = await api('POST', '/api/wallet/topup', { amountNgn: Math.max(100, ngn) });
+    const sheet = document.createElement('div');
+    sheet.className = 'sheet';
+    sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Pay by bank transfer">
+      <button class="icon-btn sheet-x" aria-label="Close">\u00d7</button>
+      <p class="muted small">${esc(title)}</p>
+      <h2>Transfer ₦${Number(t.amountNgn).toLocaleString('en-NG')}</h2>
+      <p class="muted">From any bank app, to this account. It expires in 30 minutes.</p>
+      <dl class="bank-box">
+        <div><dt>Bank</dt><dd>${esc(t.payInto.bank)}</dd></div>
+        <div><dt>Account number</dt><dd class="num big-acct">${esc(t.payInto.accountNumber)} <button class="link-btn small" data-cp="${esc(t.payInto.accountNumber)}">Copy</button></dd></div>
+        <div><dt>Account name</dt><dd>${esc(t.payInto.accountName)}</dd></div>
+        <div><dt>Reference</dt><dd>${esc(t.ref)}</dd></div>
+      </dl>
+      <p class="note">Simulated for the hackathon: no real naira moves. When you tap the button, PayDuo's vault sends real test CKB over Fiber.</p>
+      <button class="btn btn-volt btn-block" id="sheetSent">I've sent the money</button></div>`;
+    document.body.appendChild(sheet);
+    const close = () => sheet.remove();
+    sheet.querySelector('.sheet-x').addEventListener('click', close);
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
+    sheet.querySelector('[data-cp]').addEventListener('click', (e) => copy(e.target.dataset.cp, 'Account number copied'));
+    sheet.querySelector('#sheetSent').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      await api('POST', `/api/wallet/topup/${t.ref}/confirm`);
+      close();
+      await next();
+    }));
+  }
+
   function ago(t) {
     const s = Math.round((Date.now() - t) / 1000);
     if (s < 60) return 'just now';
@@ -206,6 +243,7 @@
     [/^\/u\/([^/]+)$/, (m) => viewProfile(decodeURIComponent(m[1]))],
     [/^\/o\/([^/]+)$/, (m) => viewOrder(m[1])],
     [/^\/review$/, viewReview],
+    [/^\/pay\/(\d{10})$/, viewPay],
   ];
 
   function need(fn) {
@@ -254,7 +292,7 @@
     $('#tabbar').hidden = !chrome;
     document.body.classList.toggle('no-chrome', !chrome);
     if (chrome && state.me) {
-      $('#railMe').innerHTML = `<span class="avatar">${esc(initials(state.me.name))}</span><span><b>${esc(state.me.name)}</b><span class="muted small">${esc(state.me.handle)}</span></span>`;
+      $('#railMe').innerHTML = `<span class="avatar">${esc(initials(state.me.name))}</span><span><b>${esc(state.me.name)}</b><span class="muted small num">${state.me.accountNo ? acct(state.me.accountNo) : esc(state.me.handle)}</span></span>`;
       api('GET', '/api/wallet/orders').then((orders) => {
         const n = orders.filter((o) => nextAction(o, o.viewerRole)).length;
         const bd = $('#dealBadge');
@@ -318,7 +356,7 @@
       <div class="login-art">${UI.art.shield({ size: 8, label: 'PayDuo shield' })}</div>
       <h1>Protect the buyer.<span>Protect the seller.</span></h1>
       <form class="form" id="login">
-        <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" placeholder="@yourname" required /></label>
+        <label class="field"><span>Username or account number</span><input class="input" name="username" autocomplete="username" placeholder="@yourname or 10 digits" required /></label>
         <label class="field"><span>PIN</span><input class="input" name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" required /></label>
         <button class="btn btn-volt btn-block" type="submit">Log in</button>
       </form>
@@ -409,6 +447,7 @@
       <p class="balance-label">Balance</p>
       ${usd(0) ? `<p class="balance-amount"><span class="num">${usd(b.availableCkb)}</span></p>
       <p class="balance-ckb"><span class="num">${fmt(b.availableCkb)}</span> CKB</p>` : `<p class="balance-amount"><span class="num">${fmt(b.availableCkb)}</span><span class="unit">CKB</span></p>`}
+      ${state.me && state.me.accountNo ? `<button type="button" class="acct-chip" id="acctCopy" aria-label="Copy your account number">Account no. <b class="num">${acct(state.me.accountNo)}</b> <span>Copy</span></button>` : ''}
       ${b.lockedInDealsCkb > 0 ? `<p class="balance-locked"><i class="key key-locked"></i><span class="num">${fmt(b.lockedInDealsCkb)}</span> CKB locked in deals</p>` : ''}
     </section>`;
   }
@@ -485,6 +524,7 @@
         if (act) act.addEventListener('click', () => busy(act, async () => { await api('POST', '/api/wallet/setup/activate'); draw.last = null; await draw(); }));
         return;
       }
+      if (w.wallet && (!state.me || state.me.accountNo !== w.wallet.accountNo)) { state.me = w.wallet; store.set('me', JSON.stringify(w.wallet)); }
       const bal = Number(w.balance.availableCkb) || 0;
       if (draw.bal != null && bal > draw.bal + 1e-9) UI.sound.coin();
       draw.bal = bal;
@@ -501,7 +541,11 @@
           ${act.length ? `<ul class="list">${act.slice(0, 4).map(activityRow).join('')}</ul>` : `<div class="empty-art">${UI.art.coins({ size: 6 })}<p><b>No money moves yet</b></p><p class="muted">Add money or start a safe deal to see it here.</p><a href="/add" data-link class="btn btn-ghost">Add money</a></div>`}
         </section>
       </div>`;
-      if (html !== draw.last) { view.innerHTML = html; draw.last = html; }
+      if (html !== draw.last) {
+        view.innerHTML = html; draw.last = html;
+        const ac = $('#acctCopy');
+        if (ac) ac.addEventListener('click', () => copy(state.me.accountNo, 'Account number copied'));
+      }
     };
     await draw();
     every(4000, () => draw().catch(() => {}));
@@ -511,88 +555,166 @@
 
   async function viewSend() {
     const view = $('#view');
+    const qs = new URLSearchParams(location.search);
     view.innerHTML = `<div class="narrow">${back()}
-      <div class="page-head"><h1>Send</h1></div>
+      <div class="page-head"><h1>Send money</h1><p class="muted">To any PayDuo account. It arrives in seconds over the Fiber Network.</p></div>
       <form class="form" id="f">
-        <label class="field"><span>To</span><input class="input" name="to" placeholder="@username or payment request" autocomplete="off" required /><span class="hint" id="who"></span></label>
-        <label class="field" id="amt"><span>Amount</span><span class="amount-wrap"><input class="input input-amount" name="amount" inputmode="decimal" placeholder="0" /><span class="unit">CKB</span></span><span class="hint" data-usd-for="amount"></span></label>
+        <label class="field"><span>Account number</span><input class="input input-acct num" name="to" value="${esc(acct(qs.get('to') || ''))}" placeholder="000 000 0000" autocomplete="off" inputmode="numeric" required /><span class="hint" id="who">Or paste a Fiber payment request.</span></label>
+        <div id="wcard"></div>
+        <label class="field" id="amt"><span>Amount</span><span class="amount-wrap amount-big"><input class="input input-amount" name="amount" value="${esc(qs.get('amount') || '')}" inputmode="decimal" placeholder="0" /><span class="unit">CKB</span></span><span class="hint" data-usd-for="amount">${qs.get('amount') && usd(1) ? `About ${usd(Number(qs.get('amount')))}` : ''}</span></label>
         <input type="hidden" name="note" value="" />
-        <button class="btn btn-volt btn-block" type="submit">Send</button>
+        <button class="btn btn-volt btn-block" type="submit">Send from wallet</button>
+        <button class="btn btn-ghost btn-block" type="button" id="bankpay">Pay by bank transfer instead</button>
       </form></div>`;
     const f = $('#f');
     let recipient = null;
     const isInvoice = (v) => /^fib[a-z]?1/i.test(v.trim());
-    f.to.addEventListener('input', () => {
+    const lookup = async () => {
       const v = f.to.value.trim();
+      const digits = v.replace(/\D/g, '');
+      if (!v || isInvoice(v)) return;
+      if (/^\d+$/.test(v.replace(/\s/g, '')) && digits.length < 10) { $('#wcard').innerHTML = ''; return; }
+      try {
+        recipient = await api('GET', '/api/users/' + encodeURIComponent(v));
+        $('#wcard').innerHTML = `<div class="who-card ok"><span class="avatar">${esc(initials(recipient.name))}</span><span><b>${esc(recipient.name)}</b><span class="muted small num">${acct(recipient.accountNo)} \u00b7 PayDuo</span></span><span class="who-tick">${UI.icons.check}</span></div>`;
+        $('#who').textContent = '';
+      } catch (err) {
+        recipient = null;
+        $('#wcard').innerHTML = '';
+        $('#who').textContent = 'No PayDuo account has this number.';
+        $('#who').className = 'hint bad';
+      }
+    };
+    f.to.addEventListener('input', () => {
+      let v = f.to.value;
+      if (/^[\d\s]*$/.test(v)) { const d = v.replace(/\D/g, '').slice(0, 10); f.to.value = acct(d.length === 10 ? d : '') || d; }
+      v = f.to.value.trim();
       $('#amt').hidden = isInvoice(v);
+      $('#bankpay').hidden = isInvoice(v);
       recipient = null;
       $('#who').textContent = isInvoice(v) ? 'Fiber payment request. The amount is inside it.' : '';
       $('#who').className = 'hint';
+      if (v.replace(/\D/g, '').length === 10 || (!/^\d/.test(v) && v.length > 2 && !isInvoice(v))) lookup();
+      else $('#wcard').innerHTML = '';
     });
-    f.to.addEventListener('blur', async () => {
-      const v = f.to.value.trim();
-      if (!v || isInvoice(v)) return;
-      try {
-        recipient = await api('GET', '/api/users/' + encodeURIComponent(v));
-        $('#who').textContent = `${recipient.name} (${recipient.handle})`;
-        $('#who').className = 'hint ok';
-      } catch (err) {
-        $('#who').textContent = err.message;
-        $('#who').className = 'hint bad';
-      }
-    });
+    if (f.to.value) lookup();
     await loadBank();
+    const doSend = async (body) => {
+      const r = await api('POST', '/api/wallet/send', body);
+      view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div>
+        <p class="big num">${body.amountCkb ? fmt(body.amountCkb) + ' CKB' : 'Paid'}</p>
+        <p>${r.to ? `Sent to ${esc(r.to.name)}` : 'Payment request paid'}${r.feeCkb ? `. Network fee ${fmt(r.feeCkb, 8)} CKB` : ''}</p>
+        <p class="muted small">Sent over the Fiber Network</p>
+        <a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
+    };
+    const bodyOf = () => {
+      const to = f.to.value.replace(/\s/g, '') .trim();
+      const body = { to: /^\d{10}$/.test(to) ? to : f.to.value.trim(), note: f.note.value.trim() };
+      if (!isInvoice(body.to)) body.amountCkb = Number(f.amount.value);
+      return body;
+    };
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      const to = f.to.value.trim();
-      const body = { to, note: f.note.value.trim() };
-      if (!isInvoice(to)) body.amountCkb = Number(f.amount.value);
-      busy(f.querySelector('button'), async () => {
-        const r = await api('POST', '/api/wallet/send', body);
-        view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div>
-          <p class="big num">${body.amountCkb ? fmt(body.amountCkb) + ' CKB' : 'Paid'}</p>
-          <p>${r.to ? `Sent to ${esc(r.to.name)}` : 'Payment request paid'}${r.feeCkb ? `. Network fee ${fmt(r.feeCkb, 8)} CKB` : ''}</p>
-          <a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
-      });
+      busy(f.querySelector('button[type=submit]'), () => doSend(bodyOf()));
     });
+    $('#bankpay').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const body = bodyOf();
+      if (!recipient) throw new Error('Enter a PayDuo account number first.');
+      if (!(body.amountCkb > 0)) throw new Error('Enter an amount first.');
+      await bankSheet(body.amountCkb, `Pay ${recipient.name}`, () => doSend(body));
+    }));
   }
 
   // ---------- Receive ----------
 
   async function viewReceive() {
     const view = $('#view');
-    view.innerHTML = `<div class="narrow">${back()}
-      <div class="page-head"><h1>Receive</h1><p class="muted">Your username is <b>${esc(state.me.handle)}</b>. Or make a payment request:</p></div>
-      <form class="form" id="f">
-        <label class="field"><span>Amount</span><span class="amount-wrap"><input class="input input-amount" name="amount" inputmode="decimal" placeholder="0" required /><span class="unit">CKB</span></span><span class="hint" data-usd-for="amount"></span></label>
-        <input type="hidden" name="note" value="" />
-        <button class="btn btn-volt btn-block" type="submit">Create request</button>
-      </form>
-      <a class="link-btn center" href="/add" data-link>Add money from a bank instead</a></div>`;
-    const f = $('#f');
-    f.addEventListener('submit', (e) => {
-      e.preventDefault();
-      busy(f.querySelector('button'), async () => {
-        const r = await api('POST', '/api/wallet/receive', { amountCkb: Number(f.amount.value), note: f.note.value.trim() });
-        view.innerHTML = `<div class="narrow">${back()}
-          <div class="page-head"><h1 class="num">${fmt(r.amountCkb)} CKB</h1><p class="muted" id="st">Waiting for payment. Scan or share the request below.</p></div>
-          <div class="qr"><img src="${API}/api/qr?text=${encodeURIComponent(r.invoiceAddress)}" alt="QR code of the payment request" width="200" height="200"></div>
-          <p class="code" style="margin-top:18px">${esc(r.invoiceAddress)}</p>
-          <div class="btn-row" style="margin-top:14px">
-            <button class="btn btn-ghost" id="cp">Copy request</button>
-            <a class="btn btn-ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Please pay ${r.amountCkb} CKB with this Fiber payment request: ${r.invoiceAddress}`)}">Share on WhatsApp</a>
-          </div></div>`;
-        $('#cp').addEventListener('click', () => copy(r.invoiceAddress, 'Payment request copied'));
-        every(3000, async () => {
-          const act = await api('GET', '/api/wallet/activity').catch(() => []);
-          const e2 = act.find((x) => x.id === r.activityId);
-          if (e2 && e2.status === 'done') {
-            clearTimers();
-            view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big num">+${fmt(r.amountCkb)} CKB</p><p>Received.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
-          }
+    const me = state.me;
+    const link = (amt) => `${location.origin}/pay/${me.accountNo}${amt ? `?amount=${encodeURIComponent(amt)}` : ''}`;
+    let tab = 'acct';
+    const draw = () => {
+      view.innerHTML = `<div class="narrow">${back()}
+        <div class="page-head"><h1>Receive</h1><p class="muted">Three ways to get paid. All of them land in your wallet over Fiber.</p></div>
+        <div class="seg seg-3" role="tablist">
+          ${[['acct', 'Account no.'], ['qr', 'QR code'], ['req', 'Request']].map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${tab === k}" aria-pressed="${tab === k}">${l}</button>`).join('')}
+        </div>
+        <div id="pane"></div></div>`;
+      $$('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; draw(); }));
+      const pane = $('#pane');
+      if (tab === 'acct') {
+        pane.innerHTML = `<div class="acct-card">
+          <p class="muted small">Your PayDuo account number</p>
+          <p class="acct-big num">${acct(me.accountNo)}</p>
+          <p class="muted">${esc(me.name)} \u00b7 PayDuo</p>
+          <div class="btn-row"><button class="btn btn-volt" id="cpa">Copy number</button>
+          <a class="btn btn-ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Pay me on PayDuo: ${me.name}, account number ${me.accountNo}. Or tap: ${link()}`)}">Share on WhatsApp</a></div></div>
+          <p class="muted small center" style="margin-top:14px">Anyone on PayDuo can send to this number. The money moves over the Fiber Network.</p>`;
+        $('#cpa').addEventListener('click', () => copy(me.accountNo, 'Account number copied'));
+      } else if (tab === 'qr') {
+        pane.innerHTML = `<div class="acct-card">
+          <div class="qr"><img id="qrimg" src="${API}/api/qr?text=${encodeURIComponent(link())}" alt="QR code to pay ${esc(me.name)}" width="220" height="220"></div>
+          <p><b>Scan to pay ${esc(me.name)}</b></p>
+          <label class="field" style="text-align:left"><span>Amount <span class="muted">(optional)</span></span><span class="amount-wrap"><input class="input input-amount" name="qamt" inputmode="decimal" placeholder="0" /><span class="unit">CKB</span></span><span class="hint" data-usd-for="qamt"></span></label>
+          <button class="btn btn-ghost btn-block" id="cpl">Copy payment link</button></div>
+          <p class="muted small center" style="margin-top:14px">For face-to-face sales: the buyer scans this with their phone camera and pays.</p>`;
+        const inp = $('[name=qamt]');
+        const upd = () => ($('#qrimg').src = `${API}/api/qr?text=${encodeURIComponent(link(Number(inp.value) || ''))}`);
+        let t;
+        inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(upd, 300); });
+        $('#cpl').addEventListener('click', () => copy(link(Number(inp.value) || ''), 'Payment link copied'));
+      } else {
+        pane.innerHTML = `<form class="form" id="f">
+          <label class="field"><span>Amount</span><span class="amount-wrap"><input class="input input-amount" name="amount" inputmode="decimal" placeholder="0" required /><span class="unit">CKB</span></span><span class="hint" data-usd-for="amount"></span></label>
+          <button class="btn btn-volt btn-block" type="submit">Create Fiber payment request</button></form>
+          <p class="muted small center" style="margin-top:14px">Makes a one-time Fiber invoice that any Fiber wallet can pay, inside or outside PayDuo.</p>`;
+        const f = $('#f');
+        f.addEventListener('submit', (e) => {
+          e.preventDefault();
+          busy(f.querySelector('button'), async () => {
+            const r = await api('POST', '/api/wallet/receive', { amountCkb: Number(f.amount.value), note: '' });
+            view.innerHTML = `<div class="narrow">${back('/receive', 'Back')}
+              <div class="page-head"><h1 class="num">${fmt(r.amountCkb)} CKB</h1><p class="muted" id="st">Waiting for payment. Scan or share the request below.</p></div>
+              <div class="qr"><img src="${API}/api/qr?text=${encodeURIComponent(r.invoiceAddress)}" alt="QR code of the payment request" width="200" height="200"></div>
+              <p class="code" style="margin-top:18px">${esc(r.invoiceAddress)}</p>
+              <div class="btn-row" style="margin-top:14px">
+                <button class="btn btn-ghost" id="cp">Copy request</button>
+                <a class="btn btn-ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Please pay ${r.amountCkb} CKB with this Fiber payment request: ${r.invoiceAddress}`)}">Share on WhatsApp</a>
+              </div></div>`;
+            $('#cp').addEventListener('click', () => copy(r.invoiceAddress, 'Payment request copied'));
+            every(3000, async () => {
+              const act = await api('GET', '/api/wallet/activity').catch(() => []);
+              const e2 = act.find((x) => x.id === r.activityId);
+              if (e2 && e2.status === 'done') {
+                clearTimers();
+                view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big num">+${fmt(r.amountCkb)} CKB</p><p>Received.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
+              }
+            });
+          });
         });
-      });
-    });
+      }
+    };
+    draw();
+  }
+
+  // ---------- Pay someone (from a link or QR code): /pay/<account number> ----------
+
+  async function viewPay(m) {
+    const view = $('#view');
+    const no = m[1];
+    const qs = new URLSearchParams(location.search);
+    let payee;
+    try { payee = await api('GET', '/api/users/' + no, undefined, { wallet: false }); } catch { payee = null; }
+    if (!payee) { view.innerHTML = `<div class="narrow"><div class="empty-art">${UI.art.receipt({ size: 7 })}<p><b>Account not found</b></p><p class="muted">Check the account number and try again.</p></div></div>`; return; }
+    if (!state.walletKey) {
+      store.set('afterLogin', location.pathname + location.search);
+      view.innerHTML = `<div class="narrow pay-page"><div class="pay-head"><span class="avatar avatar-lg">${esc(initials(payee.name))}</span>
+        <p class="muted">Pay</p><h1>${esc(payee.name)}</h1><p class="muted num">${acct(payee.accountNo)} \u00b7 PayDuo</p></div>
+        ${qs.get('amount') ? `<p class="pay-amt num">${fmt(Number(qs.get('amount')))} CKB</p>` : ''}
+        <a class="btn btn-volt btn-block" href="/login" data-link>Log in to pay</a>
+        <a class="btn btn-ghost btn-block" href="/signup" data-link style="margin-top:10px">Create a free account</a></div>`;
+      return;
+    }
+    go(`/send?to=${encodeURIComponent(payee.accountNo)}${qs.get('amount') ? `&amount=${encodeURIComponent(qs.get('amount'))}` : ''}`, true);
   }
 
   // ---------- Withdraw ----------
@@ -727,9 +849,9 @@
     const steps = [
       // 1. Who is buying?
       {
-        draw: () => shell('Who is buying?', 'Enter their PayDuo username. Not on PayDuo yet? Type their name and we\u2019ll give you a link to send them.', `
+        draw: () => shell('Who is buying?', 'Enter their PayDuo account number. Not on PayDuo yet? Type their name, and you\u2019ll get a link to send them.', `
           <div class="wz-art">${UI.art.person({ size: 7 })}</div>
-          <label class="field"><span>Buyer</span><input class="input" name="buyer" value="${esc(d.buyer)}" placeholder="@username or name" autocomplete="off" autofocus /></label>
+          <label class="field"><span>Buyer</span><input class="input" name="buyer" value="${esc(d.buyer)}" placeholder="Account number or name" autocomplete="off" autofocus /></label>
           <div id="bcard">${buyerCard()}</div>`),
         wire: (f) => {
           let t;
@@ -748,7 +870,7 @@
           };
           if (d.buyer && !d.buyerUser) lookup();
         },
-        check: () => (d.buyer ? '' : 'Enter who is buying.'),
+        check: () => (!d.buyer ? 'Enter who is buying.' : /^[\d\s]+$/.test(d.buyer) && !d.buyerUser ? 'No PayDuo account has this number.' : ''),
       },
       // 2. What are you selling?
       {
@@ -825,7 +947,7 @@
           const nowAmt = d.type === 'deposit_balance' ? (p * d.dep) / 100 : 0;
           return shell('Check and send', '', `
             <div class="receipt">
-              <div class="receipt-top"><span class="avatar">${esc(initials(buyerName()))}</span><div><b>${esc(buyerName())}</b><span class="muted small">${d.buyerUser ? esc(d.buyerUser.handle) + ' \u00b7 on PayDuo' : 'Will get a link from you'}</span></div></div>
+              <div class="receipt-top"><span class="avatar">${esc(initials(buyerName()))}</span><div><b>${esc(buyerName())}</b><span class="muted small">${d.buyerUser ? acct(d.buyerUser.accountNo) + ' \u00b7 PayDuo' : 'Will get a link from you'}</span></div></div>
               <dl>
                 <div><dt>${d.kind === 'goods' ? 'Item' : 'Service'}</dt><dd>${esc(d.title)}</dd></div>
                 <div><dt>Price</dt><dd>${money(p)}</dd></div>
@@ -842,7 +964,7 @@
         submit: async () => {
           const body = {
             type: d.type, title: d.title, description: d.desc, kind: d.kind,
-            holdbackPercent: d.hold ? 10 : 0, buyerHandle: d.buyer, buyerName: d.buyer.replace(/^@/, ''),
+            holdbackPercent: d.hold ? 10 : 0, buyerHandle: d.buyerUser ? d.buyerUser.handle : d.buyer, buyerName: d.buyerUser ? d.buyerUser.name : d.buyer.replace(/^@/, ''),
           };
           if (d.type === 'milestones') body.stages = d.stages.map((s) => ({ title: String(s.title).trim(), amountCkb: Number(s.amountCkb) }));
           else body.priceCkb = Number(d.price);
@@ -856,7 +978,8 @@
 
     function buyerCard() {
       if (!d.buyer) return '';
-      if (d.buyerUser) return `<div class="who-card ok"><span class="avatar">${esc(initials(d.buyerUser.name))}</span><span><b>${esc(d.buyerUser.name)}</b><span class="muted small">${esc(d.buyerUser.handle)}</span></span><span class="who-tick">${UI.icons.check}</span></div>`;
+      if (d.buyerUser) return `<div class="who-card ok"><span class="avatar">${esc(initials(d.buyerUser.name))}</span><span><b>${esc(d.buyerUser.name)}</b><span class="muted small num">${acct(d.buyerUser.accountNo)} \u00b7 PayDuo</span></span><span class="who-tick">${UI.icons.check}</span></div>`;
+      if (/^[\d\s]+$/.test(d.buyer)) return d.buyer.replace(/\D/g, '').length === 10 ? `<p class="hint bad">No PayDuo account has this number.</p>` : '';
       return `<div class="who-card"><span class="avatar">${esc(initials(d.buyer))}</span><span><b>${esc(d.buyer.replace(/^@/, ''))}</b><span class="muted small">Not on PayDuo yet. You\u2019ll get a link to send them.</span></span></div>`;
     }
 
@@ -1014,7 +1137,8 @@
     const payBlock = (what, invoice, amt, label, stageIndex) => {
       if (state.walletKey) {
         return `<div class="act">${what === 'deposit' ? '' : '<p class="step-msg">Locked until you receive it.</p>'}
-          <button class="btn btn-volt" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${fmt(amt)}</span> CKB</button></div>`;
+          <button class="btn btn-volt" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${fmt(amt)}</span> CKB</button>
+          <button class="btn btn-ghost" data-act="paybank" data-amt="${amt}" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>Pay by bank transfer instead</button></div>`;
       }
       return `<div class="act"><button class="btn btn-volt" data-act="login">Log in to pay</button>
         ${invoice ? `<button class="link-btn small" data-copytext="${esc(invoice)}">Or copy the payment request for another Fiber wallet</button>` : ''}</div>`;
@@ -1112,6 +1236,7 @@
         const a = b.dataset.act;
         if (a === 'login') { store.set('afterLogin', location.pathname + location.search); go('/login'); return; }
         if (a === 'pay') return run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, undefined, k), i == null ? 'Deposit paid' : 'Paid and locked');
+        if (a === 'paybank') return busy(b, () => bankSheet(Number(b.dataset.amt), order.title, () => run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, undefined, k), i == null ? 'Deposit paid' : 'Paid and locked')));
         if (a === 'request') return run(b, () => api('POST', `${base}/stages/${i}/request`, undefined, k), 'Payment requested from the buyer');
         if (a === 'approve') {
           if (!confirm('Release the payment to the seller? This is final.')) return;
