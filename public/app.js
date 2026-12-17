@@ -1079,7 +1079,12 @@
     const d = { buyer: '', buyerUser: null, kind: 'goods', title: '', desc: '', price: '', type: 'escrow', dep: 50, stages: [], hold: false };
     let step = 0;
     const TOTAL = 4;
-    const money = (ckb) => `<span class="num">${fmt(ckb)}</span> CKB${usd(ckb) ? ` <span class="muted">(${usd(ckb)})</span>` : ''}`;
+    // Prices are typed in dollars; the CKB that actually moves over Fiber is shown under them.
+    const rate = (state.bank && state.bank.usdPerCkb) || null;
+    const ck = (u) => (rate ? Math.round((Number(u) / rate) * 100) / 100 : Number(u));
+    const dollars = (u) => (rate ? '$' + Number(u || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : `${fmt(u)} CKB`);
+    const money = (u) => `<span class="num">${dollars(u)}</span>${rate ? ` <span class="muted">(${fmt(ck(u))} CKB)</span>` : ''}`;
+    const unit = rate ? 'USD' : 'CKB';
     const total = () => (d.type === 'milestones' ? d.stages.reduce((t, s) => t + (Number(s.amountCkb) || 0), 0) : Number(d.price) || 0);
     const buyerName = () => (d.buyerUser ? d.buyerUser.name : d.buyer.replace(/^@/, '')) || 'the buyer';
 
@@ -1125,12 +1130,12 @@
             <button type="button" role="radio" data-kind="service" aria-checked="${d.kind === 'service'}">${UI.icons.service}A service</button>
           </div>
           <label class="field"><span>Name</span><input class="input" name="title" value="${esc(d.title)}" maxlength="120" placeholder="${d.kind === 'goods' ? 'Custom emerald dress' : 'Logo and brand design'}" /></label>
-          <label class="field"><span>Price</span><span class="amount-wrap amount-big"><input class="input input-amount" name="price" value="${esc(d.price)}" inputmode="decimal" placeholder="0" /><span class="unit">CKB</span></span><span class="hint" data-usd-for="price">${d.price && usd(1) ? `About ${usd(Number(d.price))}` : ''}</span></label>
+          <label class="field"><span>Price</span><span class="amount-wrap amount-big dollar"><b class="cur">${rate ? '$' : ''}</b><input class="input input-amount" name="price" value="${esc(d.price)}" inputmode="decimal" placeholder="0.00" /><span class="unit">${unit}</span></span><span class="hint" id="ckbhint">${d.price && rate ? `= ${fmt(ck(d.price))} CKB, sent over Fiber` : ''}</span></label>
           <label class="field"><span>Details <span class="muted">(optional)</span></span><textarea class="textarea" name="desc" placeholder="${d.kind === 'goods' ? 'Size, colour, delivery date' : 'What\u2019s included, deadline'}">${esc(d.desc)}</textarea></label>`),
         wire: (f) => {
           $$('[data-kind]').forEach((b) => b.addEventListener('click', () => { save(f); d.kind = b.dataset.kind; if (d.kind === 'goods' && d.type === 'milestones') d.type = 'escrow'; draw(); }));
           f.title.addEventListener('input', () => save(f));
-          f.price.addEventListener('input', () => save(f));
+          f.price.addEventListener('input', () => { save(f); $('#ckbhint').textContent = d.price && rate && Number(d.price) > 0 ? `= ${fmt(ck(d.price))} CKB, sent over Fiber` : ''; });
         },
         save: (f) => { d.title = f.title.value.trim(); d.price = f.price.value.trim(); d.desc = f.desc.value.trim(); },
         check: () => (!d.title ? 'Give it a name.' : !(Number(d.price) > 0) ? 'Enter a price.' : ''),
@@ -1211,8 +1216,8 @@
             type: d.type, title: d.title, description: d.desc, kind: d.kind,
             holdbackPercent: d.hold ? 10 : 0, buyerHandle: d.buyerUser ? d.buyerUser.handle : d.buyer, buyerName: d.buyerUser ? d.buyerUser.name : d.buyer.replace(/^@/, ''),
           };
-          if (d.type === 'milestones') body.stages = d.stages.map((s) => ({ title: String(s.title).trim(), amountCkb: Number(s.amountCkb) }));
-          else body.priceCkb = Number(d.price);
+          if (d.type === 'milestones') body.stages = d.stages.map((s) => ({ title: String(s.title).trim(), amountCkb: ck(s.amountCkb) }));
+          else body.priceCkb = ck(d.price);
           if (d.type === 'deposit_balance') body.depositPercent = d.dep;
           const r = await api('POST', '/api/orders', body);
           UI.sound.success();
@@ -1232,9 +1237,9 @@
       const ms = $('#ms');
       ms.innerHTML = d.stages.map((s, i) => `<div class="stage-edit">
         <input class="input" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="Stage ${i + 1}" aria-label="Stage ${i + 1} name" />
-        <input class="input num" data-i="${i}" data-k="amountCkb" value="${esc(s.amountCkb)}" placeholder="CKB" inputmode="decimal" aria-label="Stage ${i + 1} amount in CKB" />
+        <input class="input num" data-i="${i}" data-k="amountCkb" value="${esc(s.amountCkb)}" placeholder="${rate ? '$0.00' : 'CKB'}" inputmode="decimal" aria-label="Stage ${i + 1} amount in ${unit}" />
         <button type="button" class="icon-btn" data-del="${i}" aria-label="Remove stage ${i + 1}" ${d.stages.length < 2 ? 'disabled' : ''}>\u00d7</button></div>`).join('');
-      const tot = () => ($('#mstotal').textContent = `Total: ${fmt(total())} CKB${usd(total()) ? ` (${usd(total())})` : ''}`);
+      const tot = () => ($('#mstotal').textContent = `Total: ${dollars(total())}${rate ? ` (${fmt(ck(total()))} CKB)` : ''}`);
       $$('input', ms).forEach((inp) => inp.addEventListener('input', () => { d.stages[inp.dataset.i][inp.dataset.k] = inp.value; tot(); }));
       $$('[data-del]', ms).forEach((b) => b.addEventListener('click', () => { d.stages.splice(Number(b.dataset.del), 1); drawStages(); }));
       $('#addms').onclick = () => { d.stages.push({ title: '', amountCkb: '' }); drawStages(); };

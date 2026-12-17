@@ -878,3 +878,6 @@ a.switch-row { text-decoration: none; color: inherit; }
   .bal-strip > div:nth-child(3) { display: none; }
   .bal-strip { grid-template-columns: 1fr 1fr; }
 }
+/* Dollar price box: $ before the number, USD after it */
+.amount-wrap.dollar .cur { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); font-family: var(--display); font-size: 34px; font-weight: 600; color: var(--muted); pointer-events: none; }
+.amount-wrap.dollar .cur:not(:empty) + .input-amount { padding-left: 46px; }
