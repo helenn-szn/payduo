@@ -317,6 +317,25 @@ class WalletHost {
     }
     return out;
   }
+
+  // Public, read-only evidence for judges: no names, no keys, no secrets.
+  async proof() {
+    const out = { network: this.opts.network || 'testnet', mode: this.opts.mode, checkedAt: new Date().toISOString() };
+    if (!this.hub) return out;
+    try {
+      const info = await this.hub.nodeInfo();
+      out.hub = { version: info.version, nodeId: info.node_id || info.pubkey, peers: Number(info.peers_count || 0) };
+      const ch = await this.hub.listChannels();
+      out.hub.channels = (ch.channels || []).map((c) => ({
+        state: c.state && c.state.state_name,
+        capacityCkb: Math.round(hexToCkb(c.local_balance) + hexToCkb(c.remote_balance || '0x0')),
+        fundingTx: c.channel_outpoint ? String(c.channel_outpoint).slice(0, 66) : null,
+      }));
+    } catch (err) {
+      out.hubError = 'The PayDuo hub node is not answering right now.';
+    }
+    return out;
+  }
 }
 
 module.exports = { WalletHost };

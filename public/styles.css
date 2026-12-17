@@ -1074,3 +1074,14 @@ body.landing-on #view { max-width: 1180px; padding: 0 24px 40px; }
   .flow-steps { font-size: 12px; }
   .hero-p { font-size: 17px; }
 }
+
+/* Proof page */
+.proof-h { font-family: var(--display); font-weight: 800; font-size: clamp(40px, 6vw, 64px); letter-spacing: -0.03em; margin: 24px 0 12px; }
+.proof-facts { grid-template-columns: repeat(4, 1fr); margin: 32px 0 8px; }
+.ptable { width: 100%; border-collapse: collapse; margin: 8px 0 24px; font-size: 15px; }
+.ptable th, .ptable td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ptable th { color: var(--muted); font-weight: 500; }
+.ptable a { color: var(--volt); }
+.ptable .wrap { word-break: break-all; }
+@media (max-width: 700px) { .proof-facts { grid-template-columns: 1fr 1fr; } .ptable { font-size: 13px; } .ptable th, .ptable td { padding: 10px 6px; } }
+.proof-page .land-auth { margin-left: auto; }

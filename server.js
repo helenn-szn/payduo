@@ -338,6 +338,23 @@ function createApp(config) {
     return { setup: u.setup };
   }));
   // For the team: how sign-up wallets are made, and PayDuo's starter-CKB account to fund from the faucet.
+  app.get('/api/proof', route(async () => {
+    const p = await host.proof();
+    const orders = Object.values(store.data.orders || {});
+    const locks = [];
+    for (const o of orders) {
+      if (o.deposit && o.deposit.paymentHash && o.deposit.status === 'Paid') locks.push({ kind: 'deposit', amountCkb: o.deposit.amountCkb, paymentHash: o.deposit.paymentHash, status: 'Paid', at: o.deposit.paidAt });
+      for (const st of o.stages || []) for (const l of st.locks || []) {
+        if (['Paid', 'Cancelled', 'Received'].includes(l.status)) locks.push({ kind: 'hold', amountCkb: l.amountCkb, paymentHash: l.paymentHash, status: l.status, at: l.settledAt || st.requestedAt });
+      }
+    }
+    locks.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    p.deals = orders.length;
+    p.wallets = registry.list ? registry.list().length : undefined;
+    p.holds = { released: locks.filter((l) => l.status === 'Paid' && l.kind === 'hold').length, refunded: locks.filter((l) => l.status === 'Cancelled').length, lockedNow: locks.filter((l) => l.status === 'Received').length };
+    p.recent = locks.slice(0, 12);
+    return p;
+  }));
   app.get('/api/admin/host', route(async (req) => {
     if (!reviewers.fromKey(keyOf(req))) throw httpError(403, 'Please log in as a reviewer.');
     return host.status();

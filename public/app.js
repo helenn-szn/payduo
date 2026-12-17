@@ -340,6 +340,7 @@
     [/^\/u\/([^/]+)$/, (m) => viewProfile(decodeURIComponent(m[1]))],
     [/^\/o\/([^/]+)$/, (m) => viewOrder(m[1])],
     [/^\/review$/, viewReview],
+    [/^\/proof$/, viewProof],
     [/^\/pay\/(\d{10})$/, viewPay],
   ];
 
@@ -384,7 +385,7 @@
     clearTimers();
     const path = location.pathname;
     const loggedIn = Boolean(state.walletKey);
-    const chrome = loggedIn && !/^\/(login|signup|review|pin)$/.test(path);
+    const chrome = loggedIn && !/^\/(login|signup|review|pin|proof)$/.test(path);
     $('#rail').hidden = !chrome;
     $('#tabbar').hidden = !chrome;
     document.body.classList.toggle('no-chrome', !chrome);
@@ -916,7 +917,7 @@
       <footer class="land-foot">
         <p><b>Honest note:</b> PayDuo is a hackathon build on the Fiber testnet. Wallets, locks and releases are real Fiber payments, but the money is test CKB with no value. Bank transfer and card top-ups are simulated.</p>
         <p class="credits">Photos on <a href="https://unsplash.com/?${UTM}" target="_blank" rel="noopener">Unsplash</a> by ${Object.values(PHOTOS).map((p) => `<a href="https://unsplash.com/@${p.user}?${UTM}" target="_blank" rel="noopener">${esc(p.by)}</a>`).join(', ')}.</p>
-        <p class="muted small">PayDuo · Built for the Fiber Network hackathon</p>
+        <p class="muted small"><a href="/proof" data-link>See live proof from our Fiber node</a> · Built for the Fiber Network hackathon</p>
       </footer>
     </div>`;
 
@@ -940,6 +941,43 @@
       const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { ways.classList.add('in'); io.disconnect(); } }), { threshold: 0.35 });
       io.observe(ways);
     } else if (ways) ways.classList.add('in');
+  }
+
+  // ---------- Proof page (public) ----------
+
+  async function viewProof() {
+    const view = $('#view');
+    document.body.classList.add('landing-on');
+    view.innerHTML = '<div class="land"><p class="muted">Asking the PayDuo Fiber hub…</p></div>';
+    const p = await api('GET', '/api/proof', undefined, { wallet: false });
+    const tx = (h) => `<a href="https://pudge.explorer.nervos.org/transaction/${esc(h)}" target="_blank" rel="noopener" class="num">${esc(h.slice(0, 10))}…${esc(h.slice(-6))}</a>`;
+    const short = (h) => `<span class="num">${esc(String(h).slice(0, 10))}…${esc(String(h).slice(-6))}</span>`;
+    const when = (t) => (t ? new Date(t).toLocaleString() : '');
+    const chans = (p.hub && p.hub.channels) || [];
+    view.innerHTML = `<div class="land proof-page">
+      <header class="land-top"><a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 2 })}</span><span class="brand-word">PAYDUO</span></a><div class="land-auth"><a href="/" data-link class="btn btn-ghost btn-sm">Back to PayDuo</a></div></header>
+      <h1 class="proof-h">Live proof</h1>
+      <p>Read straight from PayDuo's Fiber hub on the CKB ${esc(p.network)} when you opened this page (${esc(when(p.checkedAt))}). No names, keys or secrets are shown. Every funding transaction opens on the public CKB explorer.</p>
+      ${p.hubError ? `<div class="empty">${esc(p.hubError)}</div>` : ''}
+      <dl class="fiber-facts proof-facts">
+        <div><dt>${esc(p.wallets ?? '—')}</dt><dd>PayDuo wallets, each its own Fiber node</dd></div>
+        <div><dt>${chans.length}</dt><dd>payment channels on the hub</dd></div>
+        <div><dt>${p.holds ? p.holds.released : 0}</dt><dd>locked payments released to sellers</dd></div>
+        <div><dt>${p.holds ? p.holds.refunded : 0}</dt><dd>locked payments refunded to buyers</dd></div>
+      </dl>
+      ${p.hub ? `<section class="land-sec"><h2>The hub node</h2>
+        <table class="ptable"><tr><th>Fiber version</th><td>fnn ${esc(p.hub.version || '?')}</td></tr><tr><th>Node ID</th><td class="num wrap">${esc(p.hub.nodeId || '?')}</td></tr><tr><th>Connected peers</th><td>${esc(p.hub.peers)}</td></tr></table>
+        <h3>Channels</h3>
+        <table class="ptable"><thead><tr><th>State</th><th>Size</th><th>Funding transaction</th></tr></thead><tbody>
+        ${chans.map((c) => `<tr><td>${/ready/i.test(c.state || '') ? 'Open' : esc((c.state || '').replace(/_/g, ' ').toLowerCase())}</td><td class="num">${Number(c.capacityCkb).toLocaleString()} CKB</td><td>${c.fundingTx ? tx(c.fundingTx) : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No channels yet</td></tr>'}
+        </tbody></table></section>` : ''}
+      <section class="land-sec"><h2>Latest locked payments</h2>
+        <p>Each deal payment is a Fiber hold invoice. "Released" means the buyer confirmed and the seller was paid; "Refunded" means the lock was cancelled and the buyer got it back.</p>
+        <table class="ptable"><thead><tr><th>Status</th><th>Amount</th><th>Payment hash</th><th>When</th></tr></thead><tbody>
+        ${(p.recent || []).map((l) => `<tr><td>${l.status === 'Paid' ? (l.kind === 'deposit' ? 'Deposit paid' : 'Released') : l.status === 'Cancelled' ? 'Refunded' : 'Locked now'}</td><td class="num">${esc(l.amountCkb)} CKB</td><td>${short(l.paymentHash)}</td><td class="muted small">${esc(when(l.at))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No locked payments yet</td></tr>'}
+        </tbody></table></section>
+      <footer class="land-foot"><p><b>Honest note:</b> this is the CKB testnet, so the CKB here has no money value. Bank transfer and card top-ups in the app are simulated.</p></footer>
+    </div>`;
   }
 
   async function viewHome() {
