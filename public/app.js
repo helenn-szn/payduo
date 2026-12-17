@@ -434,6 +434,10 @@
     if (!state.bank) {
       try { state.bank = await api('GET', '/api/bank', undefined, { wallet: false }); } catch { state.bank = { enabled: false }; }
     }
+    // Older servers have no /api/rates: use the dollar price of CKB with built-in exchange rates.
+    if (!state.rates && state.bank && state.bank.usdPerCkb) {
+      state.rates = { usdPerCkb: state.bank.usdPerCkb, rates: { USD: 1, NGN: 1550, GBP: 0.79, EUR: 0.92, CAD: 1.37, GHS: 15.2, KES: 129, ZAR: 18.3, AED: 3.67, INR: 84 } };
+    }
     return state.bank;
   }
 
