@@ -4,6 +4,15 @@
 set -u
 mkdir -p ${DATA_DIR:-/data}/home ${DATA_DIR:-/data}/payduo ${DATA_DIR:-/data}/wallets
 
+# One-time backup before the Fiber 0.9 -> 0.10 store migration (fnn migrates its store on first start).
+FNN_NOW="${FNN_VERSION:-$(${APP_DIR:-/app}/bin/fnn --version 2>/dev/null | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1)}"
+if [ -n "$FNN_NOW" ] && [ ! -f "${DATA_DIR:-/data}/.fnn-$FNN_NOW" ]; then
+  B="${DATA_DIR:-/data}/backup-before-fnn-$FNN_NOW-$(date +%Y%m%d%H%M).tgz"
+  echo "Backing up Fiber stores before running fnn $FNN_NOW: $B"
+  (cd "${DATA_DIR:-/data}" && tar czf "$B" --exclude='*.log' nodes wallets payduo 2>/dev/null)
+  touch "${DATA_DIR:-/data}/.fnn-$FNN_NOW"
+fi
+
 start_node() { # name rpcPort p2pPort password
   local dir="${DATA_DIR:-/data}/nodes/$1"
   mkdir -p "$dir/ckb"
@@ -14,7 +23,8 @@ start_node() { # name rpcPort p2pPort password
   sed -e "s#127.0.0.1:8227#127.0.0.1:$2#" -e "s#tcp/8228#tcp/$3#" ${APP_DIR:-/app}/bin/config/testnet/config.yml > "$dir/config.yml"
   (
     while true; do
-      FIBER_SECRET_KEY_PASSWORD="$4" RUST_LOG=info ${APP_DIR:-/app}/bin/fnn -c "$dir/config.yml" -d "$dir" >> "$dir/node.log" 2>&1
+      # "y" answers fnn's one-time store migration question (non-breaking, after the backup above).
+      printf 'y\n' | FIBER_SECRET_KEY_PASSWORD="$4" RUST_LOG=info ${APP_DIR:-/app}/bin/fnn -c "$dir/config.yml" -d "$dir" >> "$dir/node.log" 2>&1
       echo "The $1 node stopped; restarting in 5 seconds."
       sleep 5
     done

@@ -195,9 +195,11 @@ class WalletHost {
     const child = spawn(this.opts.fnnPath, ['-c', path.join(dir, 'config.yml'), '-d', dir], {
       cwd: dir,
       env: { ...cleanEnv(), FIBER_SECRET_KEY_PASSWORD: pass, RUST_LOG: 'info' },
-      stdio: ['ignore', log, log],
+      stdio: ['pipe', log, log],
       windowsHide: true,
     });
+    // Answers fnn's one-time store migration question after a Fiber upgrade (non-breaking; backed up first).
+    try { child.stdin.end('y\n'); } catch { /* already closed */ }
     child.on('exit', () => this.procs.delete(user.id));
     this.procs.set(user.id, child);
   }

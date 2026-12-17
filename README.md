@@ -110,7 +110,7 @@ Other Fiber/CKB pieces:
 - **Every user wallet is its own `fnn` node.** Sign-up starts a node, funds it with starter test CKB on chain, and the hub (`connect_peer` + `open_channel`) opens a channel to it. The setup screen shows each step.
 - **Hub ("PayDuo vault")** routes payments between wallets and acts as the bank-transfer desk.
 - **Withdraw to a CKB address** closes out to chain; bank withdraw and top-up go through the hub at the live NGN rate.
-- Server nodes: `fnn v0.9.0` on the CKB Pudge testnet. Browser wallets: `fiber-js 0.10.1`, connecting to the hub over secure websockets. Why the hub model and these versions: [docs/DESIGN.md §5](docs/DESIGN.md).
+- Server nodes: `fnn v0.10.1` on the CKB Pudge testnet (upgraded from 0.9.0 with Fiber's own store migration). Browser wallets: `fiber-js 0.10.1`, connecting to the hub over secure websockets. Why the hub model and these versions: [docs/DESIGN.md §5](docs/DESIGN.md).
 
 Full design (state machine, money rules, failure handling, key custody): **[docs/DESIGN.md](docs/DESIGN.md)**.
 
@@ -122,7 +122,7 @@ Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine,
 
 | Part | Status |
 | --- | --- |
-| Fiber nodes (hub + one per user wallet) on CKB testnet | **Real**, `fnn v0.9.0` on our Azure server |
+| Fiber nodes (hub + one per user wallet) on CKB testnet | **Real**, `fnn v0.10.1` on our Azure server |
 | Channels between hub and wallets | **Real**, funding transactions on the CKB testnet explorer (see /proof) |
 | Hold-invoice locks, releases and refunds | **Real** `new_invoice` / `send_payment` / `settle_invoice` / `cancel_invoice` |
 | Lock secrets made on the buyer's device, split 2-of-3 | **Real** (Shamir over GF(256), seller share encrypted with ECDH + AES-GCM) |

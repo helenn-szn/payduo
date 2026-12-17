@@ -1052,7 +1052,6 @@
           <li><b>Independent operators.</b> The hub and the hosted wallets all run on PayDuo's server. Payments are hub-routed, not routed across other people's nodes.</li>
           <li><b>Non-custodial hosted wallets.</b> Normal PayDuo wallets keep their node key on our server (encrypted, master key in Azure Key Vault), so PayDuo could move that money. Only "Keep my own keys" wallets are outside our control.</li>
           <li><b>Real bank rails.</b> Naira in and out is simulated.</li>
-          <li><b>The newest Fiber.</b> Our server nodes run fnn ${esc((p.hub && p.hub.version) || '0.9')}; the browser wallet runs 0.10.1 and talks to them using the older channel format.</li>
         </ul>
       </section>
       <footer class="land-foot"><p class="muted small">Source code and the full write-up are shared with the judges. <a href="/" data-link>Back to PayDuo</a></p></footer>

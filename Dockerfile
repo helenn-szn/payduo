@@ -2,7 +2,7 @@
 # every person who signs up, all on one small server. Data lives on the /data volume.
 FROM node:22-bookworm-slim
 
-ARG FNN_VERSION=0.9.0
+ARG FNN_VERSION=0.10.1
 ARG CKB_CLI_VERSION=1.12.0
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar \
@@ -21,7 +21,8 @@ RUN npm ci --omit=dev
 COPY . .
 RUN chmod +x deploy/start.sh
 
-ENV NODE_ENV=production \
+ENV FNN_VERSION=${FNN_VERSION} \
+    NODE_ENV=production \
     PAYDUO_CONFIG=deploy/config.fly.json \
     PAYDUO_DATA_DIR=/data/payduo \
     HOME=/data/home

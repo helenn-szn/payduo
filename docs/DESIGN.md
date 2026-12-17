@@ -63,7 +63,7 @@ Other guarantees enforced in code and tests: only the buyer can release (wallet 
 | Two actions on one deal at once | `withOrder` queues all changes to one deal, so they apply one after the other. |
 | Unpaid request or deposit expires | The stage goes back to `pending`, or the order is cancelled. Nobody pays anything. |
 
-## 5. Why a hub, and why fnn 0.9.0
+## 5. Why a hub, and Fiber versions
 
 **Hub.** Every wallet opens one channel to the PayDuo hub, and payments route wallet → hub → wallet. This gives every new user inbound and outbound liquidity at sign-up without them finding peers, and makes routes one hop long, so locks settle in about a second. The cost is that one operator (us) sits on every route between PayDuo wallets.
 
@@ -74,7 +74,12 @@ To reach beyond PayDuo, `scripts/join-public-network.js` connects the hub to the
 
 `/proof` marks each hub channel as "PayDuo wallet" or "Outside node", and shows how many nodes the hub sees in the public graph.
 
-**Versions.** The server nodes run fnn 0.9.0, which was current when the build started. The browser wallet uses fiber-js 0.10.1. In 0.10.1 a channel uses the newer format only when both peers support it and otherwise falls back to the older one (`ChannelOpenRecord`/`OpenChannel`). The P2P protocol ids are the same in both versions. Moving the server nodes to 0.10.1 needs a store migration and fresh channels, so it's planned after judging rather than done a day before the deadline.
+**Versions.** The server nodes started on fnn 0.9.0 and were upgraded to **0.10.1**, the version the browser wallet (fiber-js 0.10.1) and the public testnet nodes run.
+
+Version 0.10 only opens or accepts channels in its newer format (`CHANNEL_V2`), so a 0.10 browser node or public node can't open a channel with a 0.9 node. We found this by testing.
+
+- **Upgrade:** fnn migrates its own store on first start (one non-breaking migration). Existing channels carry over in the older format and keep working, and new channels use the new format.
+- **Backup:** `deploy/start.sh` backs up every node store before the first 0.10.1 start and answers fnn's one-time migration question.
 
 ## 6. Who holds the keys
 
