@@ -325,7 +325,7 @@
   // ---------- Router ----------
 
   const routes = [
-    [/^\/$/, () => (state.walletKey ? viewHome() : viewLogin())],
+    [/^\/$/, () => (state.walletKey ? viewHome() : viewLanding())],
     [/^\/login$/, viewLogin],
     [/^\/signup$/, viewSignup],
     [/^\/pin$/, need(viewPin)],
@@ -400,6 +400,7 @@
     const nav = path === '/' ? 'home' : path.slice(1).split('/')[0];
     $$('[data-nav]').forEach((a) => (a.getAttribute('data-nav') === nav ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 
+    document.body.classList.remove('landing-on');
     const view = $('#view');
     if (!state.rates) await loadBank().catch(() => {}); // exchange rates, so money shows in each person's currency
     for (const [re, fn] of routes) {
@@ -798,6 +799,147 @@
         </div>
       </div>
     </div>`;
+  }
+
+
+  // ---------- Landing page (logged-out visitors) ----------
+
+  const PHOTOS = {
+    seller: { id: 'photo-1575303093127-18b3c4ef8c41', alt: 'A trader in a Lagos market holding fresh tomatoes', by: 'Omotayo Tajudeen', user: 'omotayo_ty', page: 'zlZnNIS7eDk' },
+    buyer: { id: 'photo-1739271933163-8dcc7c8e8a3e', alt: 'A woman smiling at her phone', by: 'Ninthgrid', user: 'ninthgrid_', page: 'aCAxMbGlr2A' },
+    phone: { id: 'photo-1662988836971-aefba0a7907a', alt: 'A man in Lagos checking his phone', by: 'Ben Iwara', user: '1hundredimages', page: 'Vx6F1COGoXM' },
+    parcel: { id: 'photo-1638045420324-e431122074c2', alt: 'A man carrying a parcel down a city street', by: 'Luke Minnaar', user: 'lukeminnaar', page: 'xwbCZN4S9oA' },
+    market: { id: 'photo-1734255026082-82fdc81991f0', alt: 'Tomato and pepper sellers at Bodija Market, Ibadan', by: 'Tunde Buremo', user: 'tundeburemo', page: 'cnVn4Gg4b00' },
+  };
+  const UTM = 'utm_source=payduo&utm_medium=referral';
+  const photo = (k, w = 900) => `<img src="https://images.unsplash.com/${PHOTOS[k].id}?auto=format&fit=crop&w=${w}&q=72" alt="${esc(PHOTOS[k].alt)}" loading="${k === 'seller' || k === 'buyer' ? 'eager' : 'lazy'}" decoding="async" />`;
+
+  async function viewLanding() {
+    const view = $('#view');
+    document.body.classList.add('landing-on');
+    let demos = [];
+    try { demos = await api('GET', '/api/demo-accounts', undefined, { wallet: false }); } catch { /* none */ }
+    const demo = (role) => demos.find((d) => (role === 'seller' ? /tolu/i : /ada/i).test(d.username + d.name));
+    const seller = demo('seller');
+    const buyer = demo('buyer');
+
+    view.innerHTML = `<div class="land">
+      <header class="land-top">
+        <a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 3, label: '' })}</span><span class="brand-word">PAYDUO</span></a>
+        <nav class="land-nav"><a href="#how">How it works</a><a href="#ways">Ways to pay</a><a href="#fiber">Why Fiber</a></nav>
+        <div class="land-auth"><a href="/login" data-link class="btn btn-ghost btn-sm">Log in</a><a href="/signup" data-link class="btn btn-volt btn-sm">Create account</a></div>
+      </header>
+
+      <section class="hero">
+        <div class="hero-copy">
+          <h1 class="hero-h"><span class="hl">Protect the buyer.</span><span class="hl">Protect the seller.</span></h1>
+          <p class="hero-p">PayDuo holds the money in the middle until the deal is done. The buyer knows the seller can't vanish with it. The seller knows it's really there before they ship.</p>
+          <div class="hero-cta">
+            <a href="/signup" data-link class="btn btn-volt">Open a free wallet</a>
+            ${seller || buyer ? '<a href="#try" class="btn btn-ghost">Try the demo</a>' : '<a href="/login" data-link class="btn btn-ghost">Log in</a>'}
+          </div>
+          <p class="hero-note">Runs on the Fiber Network on CKB. Testnet money only for now.</p>
+        </div>
+
+        <div class="hero-stage" aria-label="Money moves from the buyer, is locked by PayDuo, then goes to the seller">
+          <figure class="pcard pcard-buyer">${photo('buyer', 700)}<figcaption><b>Ada</b><span>Buyer · London</span></figcaption></figure>
+          <figure class="pcard pcard-seller">${photo('seller', 700)}<figcaption><b>Tolu</b><span>Seller · Lagos</span></figcaption></figure>
+          <div class="flow" aria-hidden="true">
+            <div class="flow-track"><span class="coin"></span></div>
+            <div class="flow-lock">${UI.art.lockBig({ size: 3, label: '' })}</div>
+            <div class="flow-steps"><span class="fs fs1">Ada pays</span><span class="fs fs2">Money locked</span><span class="fs fs3">Tolu ships</span><span class="fs fs4">Released</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="land-sec problem">
+        <h2>Someone always takes the risk</h2>
+        <div class="two">
+          <article class="story">
+            <div class="story-img">${photo('phone')}</div>
+            <h3>The buyer pays first</h3>
+            <p>"I sent the money for the bag. The Instagram page blocked me the next day." Pay-first is how most online deals in Nigeria work, and it's how most of the scams work too.</p>
+          </article>
+          <article class="story">
+            <div class="story-img">${photo('parcel')}</div>
+            <h3>The seller ships first</h3>
+            <p>A visitor buys fabric in Lagos, flies home, then asks their bank to reverse the card payment. The seller loses the goods and the money, with no one to call.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="land-sec" id="how">
+        <h2>How a PayDuo deal works</h2>
+        <ol class="how">
+          <li><span class="how-n">1</span><div><h3>The buyer pays into the deal</h3><p>Send the seller's payment link or account number. The money leaves the buyer's wallet but doesn't reach the seller yet.</p></div></li>
+          <li><span class="how-n">2</span><div><h3>PayDuo locks it on Fiber</h3><p>The money is held in a Fiber hold invoice. Both sides can see it's there. Neither can take it alone.</p></div></li>
+          <li><span class="how-n">3</span><div><h3>The seller delivers, the buyer releases</h3><p>When the item arrives, the buyer taps Release and the seller is paid in seconds. If something goes wrong, either side can report a problem and a reviewer decides.</p></div></li>
+        </ol>
+      </section>
+
+      <section class="land-sec" id="ways">
+        <h2>Three ways to pay</h2>
+        <div class="ways">
+          <article class="way"><div class="way-bar"><i class="free" style="--w:30%"></i><i class="lock" style="--w:70%"></i></div><h3>Deposit, then the rest</h3><p>Pay a part now so the seller starts. The rest stays locked until delivery.</p><span class="muted small">For custom orders: tailoring, furniture, cakes.</span></article>
+          <article class="way"><div class="way-bar"><i class="lock" style="--w:100%"></i></div><h3>Lock it all</h3><p>The full price is held until the buyer confirms the item arrived as described.</p><span class="muted small">For online shopping and deliveries.</span></article>
+          <article class="way"><div class="way-bar"><i class="free" style="--w:33%"></i><i class="lock" style="--w:33%"></i><i class="lock dim" style="--w:34%"></i></div><h3>Pay in stages</h3><p>Split a big job into milestones. Each part is released when that part is done.</p><span class="muted small">For freelance work and building jobs.</span></article>
+        </div>
+        <p class="ways-foot">Pay from your PayDuo wallet, by account number, by QR code, or by bank transfer. Prices show in your own currency: naira, dollars, pounds, cedis and more.</p>
+      </section>
+
+      <section class="land-sec fiber" id="fiber">
+        <div class="fiber-copy">
+          <h2>Why Fiber</h2>
+          <p>Fiber is a payment network that runs on top of the CKB blockchain, a bit like how a fast lane runs beside a highway. Payments are near-instant and cost almost nothing.</p>
+          <p>Its hold invoices let money be paid but not yet claimed, which is exactly what a safe deal needs. Every PayDuo wallet runs its own Fiber node.</p>
+        </div>
+        <dl class="fiber-facts">
+          <div><dt>Seconds</dt><dd>to release money to the seller</dd></div>
+          <div><dt>Under ₦1</dt><dd>network fee for a payment</dd></div>
+          <div><dt>1 wallet</dt><dd>= 1 Fiber node, opened for you at sign-up</dd></div>
+        </dl>
+      </section>
+
+      ${seller || buyer ? `<section class="land-sec try" id="try">
+        <div class="try-img">${photo('market', 1200)}</div>
+        <div class="try-body">
+          <h2>Try a deal right now</h2>
+          <p>Open a demo wallet in one tap. Log in as both in two browser tabs to watch the money move from one side to the other.</p>
+          <div class="try-btns">
+            ${seller ? `<button class="btn btn-volt" data-demo="${esc(seller.username)}" data-p="${esc(seller.password)}">Try as Tolu, the seller</button>` : ''}
+            ${buyer ? `<button class="btn btn-ghost" data-demo="${esc(buyer.username)}" data-p="${esc(buyer.password)}">Try as Ada, the buyer</button>` : ''}
+          </div>
+          <p class="muted small">Demo PIN for payments: ${esc((seller || buyer).pin)}</p>
+        </div>
+      </section>` : ''}
+
+      <footer class="land-foot">
+        <p><b>Honest note:</b> PayDuo is a hackathon build on the Fiber testnet. Wallets, locks and releases are real Fiber payments, but the money is test CKB with no value. Bank transfer and card top-ups are simulated.</p>
+        <p class="credits">Photos on <a href="https://unsplash.com/?${UTM}" target="_blank" rel="noopener">Unsplash</a> by ${Object.values(PHOTOS).map((p) => `<a href="https://unsplash.com/@${p.user}?${UTM}" target="_blank" rel="noopener">${esc(p.by)}</a>`).join(', ')}.</p>
+        <p class="muted small">PayDuo · Built for the Fiber Network hackathon</p>
+      </footer>
+    </div>`;
+
+    $$('[data-demo]').forEach((b) => b.addEventListener('click', () => busy(b, async () => {
+      const r = await api('POST', '/api/login', { username: b.dataset.demo, password: b.dataset.p }, { wallet: false });
+      state.walletKey = r.walletKey;
+      state.me = r.wallet;
+      store.set('walletKey', r.walletKey);
+      store.set('me', JSON.stringify(r.wallet));
+      go(r.wallet.pinSet === false ? '/pin?new=1' : '/', true);
+    })));
+    $$('.land a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const t = document.querySelector(a.getAttribute('href'));
+      if (t) t.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }));
+
+    // Fill the "ways to pay" bars when they scroll into view.
+    const ways = $('.ways');
+    if (ways && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { ways.classList.add('in'); io.disconnect(); } }), { threshold: 0.35 });
+      io.observe(ways);
+    } else if (ways) ways.classList.add('in');
   }
 
   async function viewHome() {
