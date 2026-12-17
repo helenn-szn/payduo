@@ -684,6 +684,84 @@
     </section>`;
   }
 
+  // ---------- Wallet dashboard ----------
+
+  function balanceCard(b) {
+    const money = (ckb) => (usd(0) ? usd(ckb) : `${fmt(ckb)} CKB`);
+    return `<section class="balance bal-card" aria-label="Your balance">
+      <div class="bal-top"><p class="balance-label">Total balance</p><span class="bal-live"><i></i>Fiber wallet \u00b7 live</span></div>
+      <p class="balance-amount"><span class="num">${money(b.availableCkb)}</span></p>
+      <p class="balance-ckb"><span class="num">${fmt(b.availableCkb)}</span> CKB${naira(b.availableCkb) ? ` \u00b7 about ${naira(b.availableCkb)}` : ''}</p>
+      ${state.me && state.me.accountNo ? `<button type="button" class="acct-chip" id="acctCopy" aria-label="Copy your account number">Account no. <b class="num">${acct(state.me.accountNo)}</b> <span>Copy</span></button>` : ''}
+      <dl class="bal-strip">
+        <div><dt>Ready to use</dt><dd class="num">${fmt(b.availableCkb)} CKB</dd></div>
+        <div><dt>Locked in your deals</dt><dd class="num">${fmt(b.lockedInDealsCkb || 0)} CKB</dd></div>
+        <div><dt>Coming to you</dt><dd class="num">${fmt(b.incomingHeldCkb || 0)} CKB</dd></div>
+      </dl>
+    </section>`;
+  }
+
+  function dayLabel(t) {
+    const d = new Date(t);
+    const today = new Date();
+    const y = new Date(Date.now() - 864e5);
+    if (d.toDateString() === today.toDateString()) return 'Today';
+    if (d.toDateString() === y.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+
+  function homeDashboard(w, orders, act, needs) {
+    const b = w.balance;
+    const month = Date.now() - 30 * 864e5;
+    const recent = act.filter((e) => e.at >= month && e.status !== 'expired');
+    const sum = (dir) => recent.filter((e) => e.direction === dir && e.amountCkb).reduce((t, e) => t + Number(e.amountCkb), 0);
+    const open = orders.filter((o) => ['awaiting_deposit', 'active'].includes(o.status));
+    const doneDeals = orders.filter((o) => o.status === 'completed').length;
+    const stat = (label, val, sub, cls = '') => `<div class="stat-tile ${cls}"><span>${label}</span><b class="num">${val}</b><small>${sub}</small></div>`;
+
+    // Transactions, grouped by day
+    let lastDay = '';
+    const txRows = act.slice(0, 8).map((e) => {
+      const day = e.at ? dayLabel(e.at) : '';
+      const head = day !== lastDay ? `<li class="day-head">${day}</li>` : '';
+      lastDay = day;
+      const time = e.at ? new Date(e.at).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' }) : '';
+      return head + activityRow(e).replace('<span class="row-sub">', `<span class="row-sub">${time}${time ? ' \u00b7 ' : ''}`);
+    }).join('');
+
+    return `<div class="wide dash">${topbar()}
+      <div class="dash-grid">
+        <div class="dash-main">
+          ${balanceCard(b)}
+          <div class="actions">
+            <a class="action" href="/add" data-link><span class="action-dot">${icons.add}</span>Add</a>
+            <a class="action" href="/send" data-link><span class="action-dot">${icons.send}</span>Send</a>
+            <a class="action" href="/receive" data-link><span class="action-dot">${icons.receive}</span>Receive</a>
+            <a class="action" href="/withdraw" data-link><span class="action-dot">${icons.out}</span>Withdraw</a>
+          </div>
+          <div class="stat-row">
+            ${stat('Money in', (sum('in') ? '+' : '') + fmt(sum('in')), 'CKB \u00b7 last 30 days', 'in')}
+            ${stat('Money out', (sum('out') ? '\u2212' : '') + fmt(sum('out')), 'CKB \u00b7 last 30 days')}
+            ${stat('Safe deals', open.length, `${doneDeals} completed`)}
+          </div>
+          ${needs.length ? `<section class="panel needs"><div class="section-head"><h2 class="section-title">Needs you</h2><a href="/deals" data-link>All deals</a></div><ul class="list">${needs.slice(0, 3).map(dealRow).join('')}</ul></section>` : ''}
+          <section class="panel fiber-panel">
+            <div class="fp-ico">${UI.icons.activity}</div>
+            <div><b>Connected to the Fiber Network</b><p class="muted small">${b.openChannels || 0} payment channel${b.openChannels === 1 ? '' : 's'} open \u00b7 you can receive up to <span class="num">${fmt(b.canReceiveCkb || 0)}</span> CKB instantly</p></div>
+          </section>
+        </div>
+        <div class="dash-side">
+          <section class="panel"><div class="section-head"><h2 class="section-title">Transactions</h2>${act.length ? '<a href="/activity" data-link>See all</a>' : ''}</div>
+            ${act.length ? `<ul class="list tx-list">${txRows}</ul>` : `<div class="empty-art flat">${UI.art.coins({ size: 6 })}<p><b>No money moves yet</b></p><p class="muted">Add money or start a safe deal to see it here.</p><a href="/add" data-link class="btn btn-ghost">Add money</a></div>`}
+          </section>
+          <section class="panel"><div class="section-head"><h2 class="section-title">Open deals</h2><a href="/new" data-link>+ New deal</a></div>
+            ${open.length ? `<ul class="list">${open.slice(0, 4).map(dealRow).join('')}</ul>` : `<p class="muted small" style="padding:6px 0 4px">No open deals. Selling something? <a href="/new" data-link class="link-btn">Start a safe deal</a> and the buyer's money is held until they get it.</p>`}
+          </section>
+        </div>
+      </div>
+    </div>`;
+  }
+
   async function viewHome() {
     const view = $('#view');
     await loadBank();
@@ -703,19 +781,7 @@
       const bal = Number(w.balance.availableCkb) || 0;
       if (draw.bal != null && bal > draw.bal + 1e-9) UI.sound.coin();
       draw.bal = bal;
-      const html = `<div class="narrow">${topbar()}
-        ${balanceBlock(w.balance)}
-        <div class="actions">
-          <a class="action" href="/add" data-link><span class="action-dot">${icons.add}</span>Add</a>
-          <a class="action" href="/send" data-link><span class="action-dot">${icons.send}</span>Send</a>
-          <a class="action" href="/receive" data-link><span class="action-dot">${icons.receive}</span>Receive</a>
-          <a class="action" href="/withdraw" data-link><span class="action-dot">${icons.out}</span>Withdraw</a>
-        </div>
-        ${needs.length ? `<section class="section"><h2 class="section-title">Needs you</h2><ul class="list">${needs.slice(0, 3).map(dealRow).join('')}</ul></section>` : ''}
-        <section class="section"><div class="section-head"><h2 class="section-title">Recent</h2>${act.length > 4 ? '<a href="/activity" data-link>See all</a>' : ''}</div>
-          ${act.length ? `<ul class="list">${act.slice(0, 4).map(activityRow).join('')}</ul>` : `<div class="empty-art">${UI.art.coins({ size: 6 })}<p><b>No money moves yet</b></p><p class="muted">Add money or start a safe deal to see it here.</p><a href="/add" data-link class="btn btn-ghost">Add money</a></div>`}
-        </section>
-      </div>`;
+      const html = homeDashboard(w, orders, act, needs);
       if (html !== draw.last) {
         view.innerHTML = html; draw.last = html;
         const ac = $('#acctCopy');

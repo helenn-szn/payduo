@@ -824,3 +824,49 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; }
 .pinpad h2 { font-size: 24px; }
 a.switch-row { text-decoration: none; color: inherit; }
 .chev { font-size: 26px; color: var(--muted); line-height: 1; }
+
+/* ---------- Wallet dashboard ---------- */
+.dash { max-width: 1120px; }
+.dash-grid { display: grid; gap: 22px; }
+@media (min-width: 1100px) {
+  .dash-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+}
+.bal-card { padding: 26px 26px 0 !important; min-height: 300px; display: flex; flex-direction: column; overflow: hidden; }
+.bal-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bal-live { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: rgba(10, 31, 18, 0.75); background: rgba(10, 31, 18, 0.1); padding: 5px 11px; border-radius: var(--pill); }
+.bal-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--volt-ink); animation: twinkle 2s ease-in-out infinite; }
+.bal-card .balance-amount { margin-top: 22px; font-size: clamp(48px, 8vw, 72px); }
+.bal-card .acct-chip { align-self: flex-start; }
+.bal-strip {
+  margin: auto -26px 0; margin-top: 22px; display: grid; grid-template-columns: repeat(3, 1fr);
+  background: rgba(10, 31, 18, 0.12); border-top: 1px solid rgba(10, 31, 18, 0.12);
+}
+.bal-strip > div { padding: 14px 18px; display: grid; gap: 2px; }
+.bal-strip > div + div { border-left: 1px solid rgba(10, 31, 18, 0.12); }
+.bal-strip dt { font-size: 12.5px; color: rgba(10, 31, 18, 0.7); }
+.bal-strip dd { margin: 0; font-weight: 700; color: var(--volt-ink); font-size: 15px; }
+.dash .actions { max-width: none; margin-top: 22px; }
+.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 22px; }
+.stat-tile { display: grid; gap: 2px; padding: 16px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--line); }
+.stat-tile span { font-size: 13px; color: var(--muted); }
+.stat-tile b { font-family: var(--display); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+.stat-tile.in b { color: var(--volt); }
+.stat-tile small { font-size: 12px; color: var(--muted); }
+.panel { padding: 18px 20px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); margin-top: 22px; }
+.dash-side .panel:first-child { margin-top: 0; }
+.panel .section-head { margin-bottom: 4px; }
+.panel .row { padding: 10px 0; }
+.day-head { font-size: 13px; color: var(--muted); padding: 14px 0 2px; font-weight: 600; }
+.day-head:first-child { padding-top: 4px; }
+.fiber-panel { display: flex; gap: 14px; align-items: center; }
+.fp-ico { width: 42px; height: 42px; flex: none; border-radius: 14px; display: grid; place-items: center; background: var(--volt-soft); color: var(--volt); }
+.empty-art.flat { background: none; border: 0; padding: 18px 0 8px; }
+@media (max-width: 600px) {
+  .bal-strip { grid-template-columns: 1fr 1fr 1fr; }
+  .bal-strip > div { padding: 12px 10px; }
+  .bal-strip dt { font-size: 11px; }
+  .bal-strip dd { font-size: 13px; }
+  .stat-row { gap: 8px; }
+  .stat-tile { padding: 12px; }
+  .stat-tile b { font-size: 19px; }
+}
