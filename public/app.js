@@ -904,21 +904,6 @@
         </ol>
       </section>
 
-      <section class="x-sec" id="proof">
-        <div class="x-head"><h2>Don\u2019t trust us. Check.</h2><p>Live numbers from our Fiber node, right now.</p></div>
-        <div class="x-stats">
-          <div><b id="st-w">\u2013</b><span>wallets</span></div>
-          <div><b id="st-r">\u2013</b><span>locks released</span></div>
-          <div><b id="st-f">\u2013</b><span>refunded</span></div>
-          <div><b id="st-m">\u2013</b><span>money rules passing</span></div>
-        </div>
-        <div class="check-grid">
-          <a href="/proof" data-link class="chk"><b>Agreement fingerprint</b><span>The terms you agreed to, sealed. Change one word and it changes.</span></a>
-          <a href="/proof" data-link class="chk"><b>Sealed deal record</b><span>Each step is chained to the one before. Edits can\u2019t hide.</span></a>
-          <a href="/proof" data-link class="chk"><b>Channel balances</b><span>See the money leave the buyer, sit held, then land with the seller.</span></a>
-          <a href="/u/tolucouture" data-link class="chk"><b>Seller receipts</b><span>Reputation from settled payments, not reviews.</span></a>
-        </div>
-      </section>
 
       <section class="land-sec keys" id="keys">
         <div class="keys-copy">
