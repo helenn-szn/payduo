@@ -20,6 +20,7 @@ function makeConfig(overrides = {}, webhookUrl = '') {
   return {
     port: 0,
     network: 'testnet',
+    channelSnapDelayMs: 0,
     currency: 'Fibt',
     wallets: [
       { id: 'tolu', name: "Tolu's Couture", handle: '@tolucouture', rpcUrl: 'http://127.0.0.1:18227', pin: '1357', password: 'tolu1111' },

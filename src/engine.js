@@ -775,7 +775,11 @@ class Engine {
     lock.status = 'Paid';
     lock.settledAt = now();
     lock.settleMs = Date.now() - t0;
-    lock.channels = { ...(lock.channels || {}), after: await this.snapBoth(order) };
+    // Evidence only: read the channels a moment later, once the nodes have finished settling.
+    if (lock.channels) {
+      await new Promise((r) => setTimeout(r, this.config.channelSnapDelayMs ?? 1500));
+      lock.channels = { ...lock.channels, after: await this.snapBoth(order) };
+    }
   }
 
   async cancelLock(order, lock) {
@@ -790,7 +794,10 @@ class Engine {
     lock.status = 'Cancelled';
     lock.cancelledAt = now();
     lock.cancelMs = Date.now() - t0;
-    lock.channels = { ...(lock.channels || {}), after: await this.snapBoth(order) };
+    if (lock.channels) {
+      await new Promise((r) => setTimeout(r, this.config.channelSnapDelayMs ?? 1500));
+      lock.channels = { ...lock.channels, after: await this.snapBoth(order) };
+    }
   }
 
   async release(order, st, why) {
