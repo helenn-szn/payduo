@@ -17,6 +17,7 @@ const { Store } = require('./src/store');
 const { keyFrom, loadFromVault } = require('./src/secrets');
 const { Reviewers } = require('./src/reviewers');
 const { makeAudit } = require('./src/audit');
+const { Rates } = require('./src/rates');
 const { WalletRegistry, WalletService, publicWallet, myWallet } = require('./src/wallets');
 const { WalletHost } = require('./src/wallet-host');
 const { Engine, publicView, roleFor, httpError } = require('./src/engine');
@@ -61,6 +62,7 @@ function createApp(config) {
   const store = new Store(path.join(dataDir, 'orders.json'), config.masterKey || null);
   const reviewers = new Reviewers(path.join(dataDir, 'reviewers.json'), store);
   const audit = makeAudit(path.join(dataDir, 'audit.log'));
+  const rates = new Rates(config);
   const registry = new WalletRegistry(config);
   const wallets = new WalletService({ store, registry, config });
   const host = new WalletHost({ config, store, registry, dataDir });
@@ -180,7 +182,15 @@ function createApp(config) {
   // ----- Create an order (seller) -----
   app.post('/api/orders', route(async (req) => {
     const me = needWallet(req);
-    let order = await engine.createOrder({ ...req.body, sellerWalletId: me.id, sellerToken: req.get('x-payduo-seller-token') || req.body.sellerToken });
+    if (req.body.asBuyer) {
+      // The buyer starts the deal: the seller is asked to accept before anyone pays.
+      const seller = registry.find(req.body.sellerAccount);
+      if (!seller) throw httpError(404, 'No PayDuo account has that number.');
+      if (seller.id === me.id) throw httpError(400, 'You cannot buy from yourself.');
+      const o = await engine.createOrder({ ...req.body, sellerWalletId: seller.id, buyerWalletId: me.id, proposedBy: 'buyer', sellerToken: null });
+      return { order: publicView(o, 'buyer'), buyerKey: o.keys.buyer };
+    }
+    let order = await engine.createOrder({ ...req.body, proposedBy: 'seller', buyerWalletId: null, sellerWalletId: me.id, sellerToken: req.get('x-payduo-seller-token') || req.body.sellerToken });
     // A payment link should be payable straight away: ask for the first payment now (not for a deposit deal,
     // whose deposit request is already made).
     if (req.body.payNow && order.status === 'active' && order.stages[0] && order.stages[0].status === 'pending') {
@@ -281,6 +291,14 @@ function createApp(config) {
   }));
   app.post('/api/reviewer/logout', route(async (req) => reviewers.logout(keyOf(req))));
 
+  // ----- A deal the buyer asked for -----
+  app.post('/api/orders/:id/accept', act(['seller'], async (req) => {
+    let o = await engine.accept(req.params.id);
+    if (o.status === 'active' && o.stages[0] && o.stages[0].status === 'pending') o = await engine.requestStage(o.id, 0); // payable at once
+    return o;
+  }));
+  app.post('/api/orders/:id/decline', act(['seller'], (req) => engine.decline(req.params.id)));
+
   // ----- Cancel (only while no money is locked) -----
   app.post('/api/orders/:id/cancel', act(['seller', 'buyer'], (req, role) => engine.cancel(req.params.id, role)));
 
@@ -359,6 +377,7 @@ function createApp(config) {
   }));
 
   // Bank: the naira side is simulated; the CKB side is a real Fiber payment to the partner's node.
+  app.get('/api/rates', route(async () => rates.info()));
   app.get('/api/bank', route(async () => ({ ...wallets.bankInfo(), usdPerCkb: config.usdPerCkb || null, testCkb: (config.testCkb && config.testCkb.amountCkb) || 1000, starterCkb: (config.walletHost || {}).starterCkb || 200 })));
   app.post('/api/bank/quote', route(async (req) => wallets.quote(req.body || {})));
   app.post('/api/bank/resolve', route(async (req) => wallets.resolveAccount(req.body || {})));
@@ -386,7 +405,7 @@ function createApp(config) {
   // Every other page is the app itself (it reads the address and shows the right screen).
   app.get(/^\/(?!api\/|uploads\/).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-  return { app, engine, store, wallets, registry, host };
+  return { app, engine, store, wallets, registry, host, rates };
 }
 
 async function main() {
@@ -396,7 +415,12 @@ async function main() {
   }
   const config = loadConfig();
   if (!config.masterKey) console.log('Note: no master key, so data and wallet keys are stored unencrypted (fine for local demos only).');
-  const { app, engine, host } = createApp(config);
+  const { app, engine, host, rates, wallets } = createApp(config);
+  const fx = async () => {
+    if ((await rates.refresh()) && wallets.bank) wallets.bank.ngnPerCkb = Math.round(rates.usdPerCkb * rates.fx.NGN * 10000) / 10000;
+  };
+  fx();
+  setInterval(fx, 12 * 60 * 60 * 1000);
   host.startAll().catch((err) => console.error(err.message));
   process.on('SIGINT', () => { host.stopAll(); process.exit(0); });
   if ((config.walletHost || {}).mode === 'fnn') {

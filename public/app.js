@@ -23,14 +23,41 @@
 
   const fmt = (n, dp = 2) =>
     Number(n || 0).toLocaleString('en-NG', { minimumFractionDigits: n % 1 ? Math.min(dp, 2) : 0, maximumFractionDigits: dp });
-  // Dollar value of CKB at the rate set in config.json (usdPerCkb).
+  // ---------- Money in each person's own currency ----------
+  // CKB is what moves over Fiber. People see prices in their own currency: picked in Profile,
+  // or guessed from where their device says they are.
+  const CURRENCIES = { USD: 'US dollar', NGN: 'Nigerian naira', GBP: 'British pound', EUR: 'Euro', CAD: 'Canadian dollar', GHS: 'Ghanaian cedi', KES: 'Kenyan shilling', ZAR: 'South African rand', AED: 'UAE dirham', INR: 'Indian rupee' };
+  const TZ_CUR = { 'Africa/Lagos': 'NGN', 'Africa/Accra': 'GHS', 'Africa/Nairobi': 'KES', 'Africa/Johannesburg': 'ZAR', 'Europe/London': 'GBP', 'Asia/Dubai': 'AED', 'Asia/Kolkata': 'INR', 'Asia/Calcutta': 'INR', 'America/Toronto': 'CAD', 'America/Vancouver': 'CAD' };
+  const REGION_CUR = { NG: 'NGN', GH: 'GHS', KE: 'KES', ZA: 'ZAR', GB: 'GBP', US: 'USD', CA: 'CAD', AE: 'AED', IN: 'INR', DE: 'EUR', FR: 'EUR', IE: 'EUR', NL: 'EUR', ES: 'EUR', IT: 'EUR' };
+  function guessCurrency() {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      if (TZ_CUR[tz]) return TZ_CUR[tz];
+      if (tz.startsWith('Europe/')) return 'EUR';
+      const region = (navigator.language || '').split('-')[1];
+      if (region && REGION_CUR[region.toUpperCase()]) return REGION_CUR[region.toUpperCase()];
+    } catch { /* fall through */ }
+    return 'USD';
+  }
+  const myCurrency = () => store.get('currency') || guessCurrency();
+  const toCur = (ckb, code = myCurrency()) => (state.rates ? Number(ckb || 0) * state.rates.usdPerCkb * (state.rates.rates[code] || 1) : null);
+  const fromCur = (amount, code = myCurrency()) => (state.rates ? Number(amount || 0) / (state.rates.rates[code] || 1) / state.rates.usdPerCkb : Number(amount));
+  function fmtMoney(amount, code = myCurrency()) {
+    const v = Number(amount || 0);
+    const big = Math.abs(v) >= 1000;
+    try {
+      return new Intl.NumberFormat('en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol', minimumFractionDigits: big ? 0 : 2, maximumFractionDigits: big ? 0 : 2 }).format(v);
+    } catch { return `${code} ${v.toFixed(2)}`; }
+  }
+  const curSymbol = (code) => {
+    try { return new Intl.NumberFormat('en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find((p) => p.type === 'currency').value; } catch { return code; }
+  };
+  // The value of some CKB in this person's currency (empty when rates aren't loaded).
   const usd = (ckb) => {
-    const r = state.bank && state.bank.usdPerCkb;
-    if (!r) return '';
-    const v = Number(ckb || 0) * r;
-    if (v === 0) return '$0.00';
-    if (v < 0.01) return '<$0.01';
-    return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const v = toCur(ckb);
+    if (v == null) return '';
+    if (v !== 0 && Math.abs(v) < 0.01) return '<' + fmtMoney(0.01);
+    return fmtMoney(v);
   };
   const naira = (ckb) => (state.bank && state.bank.ngnPerCkb ? '₦' + Math.round(ckb * state.bank.ngnPerCkb).toLocaleString('en-NG') : '');
   const initials = (name) => String(name || '?').replace(/^@/, '').split(/[\s']+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
@@ -268,6 +295,7 @@
 
   // What this person needs to do next on an order (null = nothing).
   function nextAction(o, role) {
+    if (o.status === 'proposed') return role === 'seller' ? 'Accept or decline' : null;
     if (o.status === 'awaiting_deposit') return role === 'buyer' ? 'Pay the deposit' : null;
     if (o.status !== 'active') return null;
     const st = o.stages.find((s) => !['released', 'refunded', 'split', 'cancelled'].includes(s.status));
@@ -281,6 +309,7 @@
   }
 
   function orderSummary(o) {
+    if (o.status === 'proposed') return ['Waiting for the seller to accept', 'wait'];
     if (o.status === 'awaiting_deposit') return ['Waiting for deposit', 'wait'];
     if (o.status === 'completed') return ['Completed', 'go'];
     if (o.status === 'closed') return ['Closed', ''];
@@ -372,6 +401,7 @@
     $$('[data-nav]').forEach((a) => (a.getAttribute('data-nav') === nav ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 
     const view = $('#view');
+    if (!state.rates) await loadBank().catch(() => {}); // exchange rates, so money shows in each person's currency
     for (const [re, fn] of routes) {
       const m = path.match(re);
       if (m) {
@@ -398,6 +428,9 @@
   const back = (href = '/', label = 'Back to wallet') => `<a href="${href}" data-link class="back">${label}</a>`;
 
   async function loadBank() {
+    if (!state.rates) {
+      try { state.rates = await api('GET', '/api/rates', undefined, { wallet: false }); } catch { state.rates = null; }
+    }
     if (!state.bank) {
       try { state.bank = await api('GET', '/api/bank', undefined, { wallet: false }); } catch { state.bank = { enabled: false }; }
     }
@@ -635,7 +668,7 @@
     return `<li><a class="row" href="/o/${o.id}?key=${encodeURIComponent(o.myKey)}" data-link>
       <span class="row-icon">${esc(initials(other))}</span>
       <span><span class="row-title">${esc(o.title)}</span><span class="row-sub ${todo ? 'needs' : ''}">${esc(todo || label)}</span></span>
-      <span class="row-amt"><span class="num">${fmt(o.priceCkb)}</span> CKB<span class="row-sub">${usd(o.priceCkb)}</span></span>
+      <span class="row-amt">${usd(o.priceCkb) ? `<span class="num">${usd(o.priceCkb)}</span><span class="row-sub">${fmt(o.priceCkb)} CKB</span>` : `<span class="num">${fmt(o.priceCkb)}</span> CKB`}</span>
     </a></li>`;
   }
 
@@ -691,7 +724,7 @@
     return `<section class="balance bal-card" aria-label="Your balance">
       <div class="bal-top"><p class="balance-label">Total balance</p><span class="bal-live"><i></i>Fiber wallet \u00b7 live</span></div>
       <p class="balance-amount"><span class="num">${money(b.availableCkb)}</span></p>
-      <p class="balance-ckb"><span class="num">${fmt(b.availableCkb)}</span> CKB${naira(b.availableCkb) ? ` \u00b7 about ${naira(b.availableCkb)}` : ''}</p>
+      <p class="balance-ckb"><span class="num">${fmt(b.availableCkb)}</span> CKB</p>
       ${state.me && state.me.accountNo ? `<button type="button" class="acct-chip" id="acctCopy" aria-label="Copy your account number">Account no. <b class="num">${acct(state.me.accountNo)}</b> <span>Copy</span></button>` : ''}
       <dl class="bal-strip">
         <div><dt>Ready to use</dt><dd class="num">${fmt(b.availableCkb)} CKB</dd></div>
@@ -715,7 +748,7 @@
     const month = Date.now() - 30 * 864e5;
     const recent = act.filter((e) => e.at >= month && e.status !== 'expired');
     const sum = (dir) => recent.filter((e) => e.direction === dir && e.amountCkb).reduce((t, e) => t + Number(e.amountCkb), 0);
-    const open = orders.filter((o) => ['awaiting_deposit', 'active'].includes(o.status));
+    const open = orders.filter((o) => ['proposed', 'awaiting_deposit', 'active'].includes(o.status));
     const doneDeals = orders.filter((o) => o.status === 'completed').length;
     const stat = (label, val, sub, cls = '') => `<div class="stat-tile ${cls}"><span>${label}</span><b class="num">${val}</b><small>${sub}</small></div>`;
 
@@ -1078,38 +1111,71 @@
     await loadBank();
     const d = { buyer: '', buyerUser: null, kind: 'goods', title: '', desc: '', price: '', type: 'escrow', dep: 50, stages: [], hold: false };
     let step = 0;
-    const TOTAL = 3;
+    const BUY = () => d.mode === 'buy';
+    const sellerName = () => (d.sellerUser ? d.sellerUser.name : 'the seller');
     // Prices are typed in dollars; the CKB that actually moves over Fiber is shown under them.
-    const rate = (state.bank && state.bank.usdPerCkb) || null;
-    const ck = (u) => (rate ? Math.round((Number(u) / rate) * 100) / 100 : Number(u));
-    const dollars = (u) => (rate ? '$' + Number(u || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : `${fmt(u)} CKB`);
+    // Prices are typed in the person's own currency (they can change it); the CKB that moves over Fiber is shown under.
+    const rate = state.rates ? true : null;
+    d.cur = myCurrency();
+    const ck = (u) => (rate ? Math.round(fromCur(u, d.cur) * 100) / 100 : Number(u));
+    const dollars = (u) => (rate ? fmtMoney(u, d.cur) : `${fmt(u)} CKB`);
     const money = (u) => `<span class="num">${dollars(u)}</span>${rate ? ` <span class="muted">(${fmt(ck(u))} CKB)</span>` : ''}`;
-    const unit = rate ? 'USD' : 'CKB';
+    const unitHtml = () => (rate ? `<select class="cur-select" name="cur" aria-label="Currency">${Object.keys(CURRENCIES).map((c) => `<option value="${c}" ${c === d.cur ? 'selected' : ''}>${c}</option>`).join('')}</select>` : '<span class="unit">CKB</span>');
     const total = () => (d.type === 'milestones' ? d.stages.reduce((t, s) => t + (Number(s.amountCkb) || 0), 0) : Number(d.price) || 0);
     const buyerName = () => (d.buyerUser ? d.buyerUser.name : '') || 'the buyer';
 
     const shell = (title, sub, body, cta = 'Continue') => `<div class="narrow wizard">
-      <button type="button" class="back back-btn" id="wback">${UI.icons.back}${step ? 'Back' : 'Cancel'}</button>
-      <div class="wz-progress" aria-hidden="true">${Array.from({ length: TOTAL }, (_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
-      <p class="wz-step">Step ${step + 1} of ${TOTAL}</p>
+      <button type="button" class="back back-btn" id="wback">${UI.icons.back}Back</button>
+      <div class="wz-progress" aria-hidden="true">${Array.from({ length: steps.length }, (_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
+      <p class="wz-step">Step ${step + 1} of ${steps.length}</p>
       <div class="page-head"><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>
       <form class="form" id="wf" novalidate>${body}<p class="hint bad-hint" id="werr" role="alert"></p>
         <button class="btn btn-volt btn-block" type="submit">${cta}</button></form></div>`;
 
-    const steps = [
+    const sellerStep = {
+      draw: () => shell('Who are you buying from?', 'Enter the seller\u2019s PayDuo account number. They\u2019ll be asked to accept the deal before you pay anything.', `
+        <div class="wz-art">${UI.art.person({ size: 7 })}</div>
+        <label class="field"><span>Seller's account number</span><input class="input input-acct num" name="seller" value="${esc(acct(d.seller || '') || d.seller || '')}" placeholder="000 000 0000" inputmode="numeric" autocomplete="off" /></label>
+        <div id="scard">${sellerCard()}</div>`),
+      wire: (f) => {
+        let t;
+        const lookup = async () => {
+          if ((d.seller || '').length !== 10) return;
+          try { d.sellerUser = await api('GET', '/api/users/' + d.seller); } catch { d.sellerUser = null; }
+          $('#scard').innerHTML = sellerCard();
+        };
+        f.seller.addEventListener('input', () => {
+          const dg = f.seller.value.replace(/\D/g, '').slice(0, 10);
+          f.seller.value = dg.length === 10 ? acct(dg) : dg;
+          d.seller = dg;
+          d.sellerUser = null;
+          $('#scard').innerHTML = '';
+          clearTimeout(t);
+          t = setTimeout(lookup, 300);
+        });
+      },
+      check: () => (!d.sellerUser ? 'Enter the seller\u2019s 10-digit PayDuo account number.' : d.sellerUser.id === state.me.id ? 'That\u2019s your own account.' : ''),
+    };
+    function sellerCard() {
+      if (d.sellerUser) return `<div class="who-card ok"><span class="avatar">${esc(initials(d.sellerUser.name))}</span><span><b>${esc(d.sellerUser.name)}</b><span class="muted small num">${acct(d.sellerUser.accountNo)} \u00b7 PayDuo</span></span><span class="who-tick">${UI.icons.check}</span></div>`;
+      return (d.seller || '').length === 10 ? '<p class="hint bad">No PayDuo account has this number.</p>' : '';
+    }
+
+    let steps = [
       // 2. What are you selling?
       {
-        draw: () => shell('What are you selling?', '', `
+        draw: () => shell(BUY() ? 'What are you buying?' : 'What are you selling?', '', `
           <div class="seg" role="radiogroup" aria-label="Item or service">
             <button type="button" role="radio" data-kind="goods" aria-checked="${d.kind === 'goods'}">${UI.icons.item}An item</button>
             <button type="button" role="radio" data-kind="service" aria-checked="${d.kind === 'service'}">${UI.icons.service}A service</button>
           </div>
           <label class="field"><span>Name</span><input class="input" name="title" value="${esc(d.title)}" maxlength="120" placeholder="${d.kind === 'goods' ? 'Custom emerald dress' : 'Logo and brand design'}" /></label>
-          <label class="field"><span>Price</span><span class="amount-wrap amount-big dollar"><b class="cur">${rate ? '$' : ''}</b><input class="input input-amount" name="price" value="${esc(d.price)}" inputmode="decimal" placeholder="0.00" /><span class="unit">${unit}</span></span><span class="hint" id="ckbhint">${d.price && rate ? `= ${fmt(ck(d.price))} CKB, sent over Fiber` : ''}</span></label>
+          <label class="field"><span>Price</span><span class="amount-wrap amount-big dollar"><b class="cur">${rate ? esc(curSymbol(d.cur)) : ''}</b><input class="input input-amount" name="price" value="${esc(d.price)}" inputmode="decimal" placeholder="0.00" />${unitHtml()}</span><span class="hint" id="ckbhint">${d.price && rate ? `= ${fmt(ck(d.price))} CKB, sent over Fiber` : ''}</span></label>
           <label class="field"><span>Details <span class="muted">(optional)</span></span><textarea class="textarea" name="desc" placeholder="${d.kind === 'goods' ? 'Size, colour, delivery date' : 'What\u2019s included, deadline'}">${esc(d.desc)}</textarea></label>`),
         wire: (f) => {
           $$('[data-kind]').forEach((b) => b.addEventListener('click', () => { save(f); d.kind = b.dataset.kind; if (d.kind === 'goods' && d.type === 'milestones') d.type = 'escrow'; draw(); }));
           f.title.addEventListener('input', () => save(f));
+          if (f.cur) f.cur.addEventListener('change', () => { save(f); d.cur = f.cur.value; draw(); });
           f.price.addEventListener('input', () => { save(f); $('#ckbhint').textContent = d.price && rate && Number(d.price) > 0 ? `= ${fmt(ck(d.price))} CKB, sent over Fiber` : ''; });
         },
         save: (f) => { d.title = f.title.value.trim(); d.price = f.price.value.trim(); d.desc = f.desc.value.trim(); },
@@ -1122,15 +1188,15 @@
           const now = (p * d.dep) / 100;
           const opts = [
             { t: 'escrow', ico: UI.icons.lock, name: 'Pay in full, held safely', tag: 'Most popular',
-              say: `${esc(buyerName().replace(/^the/, 'The'))} pays ${money(p)}. PayDuo holds it until they confirm it arrived, then it\u2019s yours.` },
+              say: BUY() ? `You pay ${money(p)}. PayDuo holds it until you confirm it arrived, then ${esc(sellerName())} gets it.` : `${esc(buyerName().replace(/^the/, 'The'))} pays ${money(p)}. PayDuo holds it until they confirm it arrived, then it\u2019s yours.` },
             { t: 'deposit_balance', ico: UI.icons.split, name: 'Part now, rest on delivery', tag: 'Custom orders',
-              say: `You get ${money(now)} now. The other ${money(p - now)} is held until delivery.`,
+              say: BUY() ? `${esc(sellerName())} gets ${money(now)} now. The other ${money(p - now)} is held until you receive it.` : `You get ${money(now)} now. The other ${money(p - now)} is held until delivery.`,
               extra: `<div class="chips-pick" role="radiogroup" aria-label="Paid now">${[30, 50, 70].map((v) => `<button type="button" role="radio" data-dep="${v}" aria-checked="${d.dep === v}">${v}% now</button>`).join('')}</div>` },
           ];
           if (d.kind === 'service') opts.push({ t: 'milestones', ico: UI.icons.steps, name: 'Pay in stages', tag: 'Bigger jobs',
             say: 'Split the work into parts. Each part is paid when it\u2019s done.',
             extra: `<div id="ms" class="ms"></div><button type="button" class="link-btn" id="addms">+ Add a stage</button><p class="muted small" id="mstotal"></p>` });
-          return shell('How should they pay?', 'Whichever you pick, the buyer\u2019s money is safe and you can\u2019t be charged back.', `
+          return shell(BUY() ? 'How will you pay?' : 'How should they pay?', BUY() ? 'Your money is held safely until you get what you paid for.' : 'Whichever you pick, the buyer\u2019s money is safe and you can\u2019t be charged back.', `
             <div class="pay-opts" role="radiogroup" aria-label="How the buyer pays">${opts.map((o) => `
               <div class="pay-opt" role="radio" tabindex="0" data-t="${o.t}" aria-checked="${d.type === o.t}">
                 <span class="pay-ico">${o.ico}</span>
@@ -1170,6 +1236,21 @@
           const p = total();
           const how = { escrow: 'Pay in full, held safely', deposit_balance: `${d.dep}% now, rest on delivery`, milestones: `${d.stages.length} stages` }[d.type];
           const nowAmt = d.type === 'deposit_balance' ? (p * d.dep) / 100 : 0;
+          if (BUY()) {
+            return shell('Check and send request', `${esc(sellerName())} will be asked to accept. You only pay after they accept.`, `
+            <div class="receipt">
+              <div class="receipt-top"><span class="avatar">${esc(initials(sellerName()))}</span><div><b>${esc(sellerName())}</b><span class="muted small num">${acct(d.sellerUser.accountNo)} \u00b7 Seller</span></div></div>
+              <dl>
+                <div><dt>${d.kind === 'goods' ? 'Item' : 'Service'}</dt><dd>${esc(d.title)}</dd></div>
+                <div><dt>Price</dt><dd>${money(p)}</dd></div>
+                <div><dt>How you pay</dt><dd>${how}</dd></div>
+                ${d.type === 'milestones' ? d.stages.map((s, i) => `<div><dt>Stage ${i + 1}: ${esc(s.title)}</dt><dd>${money(Number(s.amountCkb))}</dd></div>`).join('') : ''}
+                <div><dt>PayDuo fee</dt><dd>Free</dd></div>
+              </dl>
+            </div>
+            <label class="switch-row"><span><b>Keep 10% aside for disputes</b><span class="muted small">If something goes wrong, a reviewer can split the money fairly.</span></span>
+              <input type="checkbox" name="hold" ${d.hold ? 'checked' : ''} /><span class="switch" aria-hidden="true"></span></label>`, `Send request to ${esc(sellerName())}`);
+          }
           return shell('Check and create', 'You\u2019ll get a payment link and QR code to send your buyer. Whoever pays with it becomes the buyer.', `
             <div class="receipt">
               <dl>
@@ -1192,6 +1273,7 @@
         },
         wire: (f) => {
           f.hold.addEventListener('change', () => (d.hold = f.hold.checked));
+          if (BUY()) return;
           let t;
           const lookup = async () => {
             const v = d.buyer.replace(/\D/g, '');
@@ -1211,15 +1293,24 @@
             t = setTimeout(lookup, 300);
           });
         },
-        check: () => (d.buyer && !d.buyerUser ? 'No PayDuo account has this number. Clear it to create a link anyone can pay.' : ''),
+        check: () => (!BUY() && d.buyer && !d.buyerUser ? 'No PayDuo account has this number. Clear it to create a link anyone can pay.' : ''),
         submit: async () => {
           const body = {
             type: d.type, title: d.title, description: d.desc, kind: d.kind, payNow: true,
+            ...(rate ? { priceCurrency: d.cur, priceAmount: total() } : {}),
             holdbackPercent: d.hold ? 10 : 0,
-            ...(d.buyerUser ? { buyerHandle: d.buyerUser.handle, buyerName: d.buyerUser.name } : { buyerName: 'Buyer' }),
+            ...(d.buyerUser ? { buyerHandle: d.buyerUser.handle, buyerName: d.buyerUser.name } : {}),
           };
           if (d.type === 'milestones') body.stages = d.stages.map((s) => ({ title: String(s.title).trim(), amountCkb: ck(s.amountCkb) }));
           else body.priceCkb = ck(d.price);
+          if (BUY()) {
+            const r = await api('POST', '/api/orders', { ...body, asBuyer: true, sellerAccount: d.sellerUser.accountNo, payNow: false });
+            store.set('key.' + r.order.id, r.buyerKey);
+            UI.sound.success();
+            toast(`Request sent to ${d.sellerUser.name}`);
+            go(`/o/${r.order.id}?key=${encodeURIComponent(r.buyerKey)}`, true);
+            return;
+          }
           if (d.type === 'deposit_balance') body.depositPercent = d.dep;
           const r = await api('POST', '/api/orders', body);
           const o = await api('GET', `/api/orders/${r.order.id}`, undefined, { key: r.sellerKey });
@@ -1255,7 +1346,7 @@
       const ms = $('#ms');
       ms.innerHTML = d.stages.map((s, i) => `<div class="stage-edit">
         <input class="input" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="Stage ${i + 1}" aria-label="Stage ${i + 1} name" />
-        <input class="input num" data-i="${i}" data-k="amountCkb" value="${esc(s.amountCkb)}" placeholder="${rate ? '$0.00' : 'CKB'}" inputmode="decimal" aria-label="Stage ${i + 1} amount in ${unit}" />
+        <input class="input num" data-i="${i}" data-k="amountCkb" value="${esc(s.amountCkb)}" placeholder="${rate ? esc(curSymbol(d.cur)) + '0.00' : 'CKB'}" inputmode="decimal" aria-label="Stage ${i + 1} amount in ${rate ? d.cur : 'CKB'}" />
         <button type="button" class="icon-btn" data-del="${i}" aria-label="Remove stage ${i + 1}" ${d.stages.length < 2 ? 'disabled' : ''}>\u00d7</button></div>`).join('');
       const tot = () => ($('#mstotal').textContent = `Total: ${dollars(total())}${rate ? ` (${fmt(ck(total()))} CKB)` : ''}`);
       $$('input', ms).forEach((inp) => inp.addEventListener('input', () => { d.stages[inp.dataset.i][inp.dataset.k] = inp.value; tot(); }));
@@ -1270,7 +1361,7 @@
       view.innerHTML = steps[step].draw();
       const f = $('#wf');
       steps[step].wire(f);
-      $('#wback').addEventListener('click', () => { save(f); if (step) { step--; draw(); } else go('/'); });
+      $('#wback').addEventListener('click', () => { save(f); if (step) { step--; draw(); } else choose(); });
       f.addEventListener('submit', (e) => {
         e.preventDefault();
         save(f);
@@ -1284,7 +1375,27 @@
       const first = f.querySelector('input:not([type=checkbox])');
       if (first && step < 2) first.focus({ preventScroll: true });
     }
-    draw();
+    // First: buying or selling?
+    function choose() {
+      view.innerHTML = `<div class="narrow wizard">
+        <button type="button" class="back back-btn" id="cback">${UI.icons.back}Cancel</button>
+        <div class="page-head"><h1>Start a safe deal</h1><p class="muted">Either side can start. Money is held safely until the buyer gets what they paid for.</p></div>
+        <div class="pay-opts role-pick">
+          <button type="button" class="pay-opt" data-mode="sell"><span class="pay-ico">${icons.receive}</span><span class="pay-body"><span class="pay-name">I\u2019m selling</span><span class="pay-say">Create a payment link or QR code for your buyer.</span></span><span class="chev">\u203a</span></button>
+          <button type="button" class="pay-opt" data-mode="buy"><span class="pay-ico">${icons.send}</span><span class="pay-body"><span class="pay-name">I\u2019m buying</span><span class="pay-say">Ask a seller on PayDuo to start a deal with you. You pay only after they accept.</span></span><span class="chev">\u203a</span></button>
+        </div></div>`;
+      $('#cback').addEventListener('click', () => go('/'));
+      $$('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+        d.mode = b.dataset.mode;
+        steps = BUY() ? [sellerStep, ...baseSteps] : [...baseSteps];
+        step = 0;
+        UI.sound.tap();
+        draw();
+      }));
+    }
+    const baseSteps = [...steps];
+    const qMode = new URLSearchParams(location.search).get('mode');
+    if (qMode === 'sell' || qMode === 'buy') { d.mode = qMode; steps = BUY() ? [sellerStep, ...baseSteps] : [...baseSteps]; draw(); } else choose();
   }
 
   // ---------- Deal lists ----------
@@ -1293,8 +1404,8 @@
     const view = $('#view');
     const orders = await api('GET', '/api/wallet/orders');
     const needs = orders.filter((o) => nextAction(o, o.viewerRole));
-    const open = orders.filter((o) => !needs.includes(o) && ['awaiting_deposit', 'active'].includes(o.status));
-    const done = orders.filter((o) => !['awaiting_deposit', 'active'].includes(o.status));
+    const open = orders.filter((o) => !needs.includes(o) && ['proposed', 'awaiting_deposit', 'active'].includes(o.status));
+    const done = orders.filter((o) => !['proposed', 'awaiting_deposit', 'active'].includes(o.status));
     const block = (title, list, emptyMsg) => `<section class="section"><div class="section-head"><h2>${title}</h2></div>
       ${list.length ? `<ul class="list">${list.map(dealRow).join('')}</ul>` : `<div class="empty">${emptyMsg}</div>`}</section>`;
     if (!orders.length) {
@@ -1367,11 +1478,17 @@
           <div class="deal-head">
             <h1>${esc(o.title)}</h1>
             <p class="muted">${role === 'seller' ? (o.buyerWalletId ? `To ${esc(o.buyerName)}` : 'No buyer yet: anyone with the link can pay') : role === 'buyer' ? `From ${esc(o.sellerName)}` : `${esc(o.sellerName)} to ${esc(o.buyerName)}`}</p>
-            <p class="deal-price"><span class="num">${fmt(o.priceCkb)}</span> <span class="unit">CKB</span></p>
-            ${usd(o.priceCkb) ? `<p class="muted">About ${usd(o.priceCkb)}</p>` : ''}
+            ${usd(o.priceCkb)
+              ? `<p class="deal-price"><span class="num">${usd(o.priceCkb)}</span></p>
+                 <p class="muted"><span class="num">${fmt(o.priceCkb)}</span> CKB over Fiber${o.priceCurrency && o.priceAmount && o.priceCurrency !== myCurrency() ? ` \u00b7 ${o.proposedBy === 'buyer' ? 'Offered' : 'Seller\u2019s price'}: ${fmtMoney(o.priceAmount, o.priceCurrency)}` : ''}</p>`
+              : `<p class="deal-price"><span class="num">${fmt(o.priceCkb)}</span> <span class="unit">CKB</span></p>`}
             <div class="split" role="img" aria-label="Payment progress: green is paid, striped is locked">${parts.map((p) => `<i class="${p.cls}" style="flex:${p.amt}"></i>`).join('')}</div>
           </div>
-          ${shareBlock}
+          ${o.status === 'proposed' ? (role === 'seller'
+            ? `<div class="act proposal"><p><b>${esc(o.buyerName)} wants to buy this from you.</b> Nobody pays anything until you accept. After you accept, they pay and the money is held until they receive it.</p>
+                <div class="btn-row"><button class="btn btn-volt" data-act="accept">Accept the deal</button><button class="btn btn-ghost" data-act="decline">Decline</button></div></div>`
+            : `<div class="act proposal"><p><b>Waiting for ${esc(o.sellerName)} to accept.</b> You'll be able to pay once they do. Nothing has been charged.</p></div>`) : ''}
+          ${o.status === 'proposed' ? '' : shareBlock}
           <ol class="steps">
             ${o.deposit ? depositStep(o, role) : ''}
             ${o.stages.map((s) => stageStep(o, s, role)).join('')}
@@ -1397,7 +1514,7 @@
       let body = '';
       if (!paid && !cancelled) body = r === 'buyer' ? payBlock('deposit', o.deposit.invoiceAddress, o.deposit.amountCkb, 'Pay deposit') : `<p class="step-msg muted">Waiting for the buyer.</p>`;
       return `<li class="step ${paid ? 'is-done' : cancelled ? 'is-bad' : 'is-now'}">
-        <div class="step-top"><h3>Deposit</h3><span class="step-amt num">${fmt(o.deposit.amountCkb)}</span></div>
+        <div class="step-top"><h3>Deposit</h3><span class="step-amt num">${usd(o.deposit.amountCkb) || fmt(o.deposit.amountCkb)}</span></div>
         <p class="step-state">${paid ? 'Paid' : cancelled ? 'Not paid' : 'Waiting for payment'}</p>
         ${body ? `<div class="step-body">${body}</div>` : ''}</li>`;
     };
@@ -1405,7 +1522,7 @@
     const payBlock = (what, invoice, amt, label, stageIndex) => {
       if (state.walletKey) {
         return `<div class="act">${what === 'deposit' ? '' : '<p class="step-msg">Locked until you receive it.</p>'}
-          <button class="btn btn-volt" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${fmt(amt)}</span> CKB</button>
+          <button class="btn btn-volt" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${usd(amt) || fmt(amt) + ' CKB'}</span></button>
           <button class="btn btn-ghost" data-act="paybank" data-amt="${amt}" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>Pay by bank transfer instead</button></div>`;
       }
       return `<div class="act"><button class="btn btn-volt" data-act="login">Log in to pay</button>
@@ -1440,7 +1557,7 @@
         }
         bits.push(actionsFor(o, st, r));
       }
-      return `<li class="step ${stepCls}"><div class="step-top"><h3>${esc(showTitle)}</h3><span class="step-amt num">${fmt(st.amountCkb)}</span></div>
+      return `<li class="step ${stepCls}"><div class="step-top"><h3>${esc(showTitle)}</h3><span class="step-amt num">${usd(st.amountCkb) || fmt(st.amountCkb)}</span></div>
         <p class="step-state">${shortState}</p>
         ${bits.filter(Boolean).length ? `<div class="step-body">${bits.join('')}</div>` : ''}</li>`;
     };
@@ -1510,6 +1627,11 @@
         const payNow = () => withPin(`Pay for ${order.title}`, (pin) => run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, undefined, { ...k, pin }), i == null ? 'Deposit paid' : 'Paid and locked', true));
         if (a === 'pay') return payNow();
         if (a === 'paybank') return busy(b, () => bankSheet(Number(b.dataset.amt), order.title, payNow));
+        if (a === 'accept') return run(b, () => api('POST', `${base}/accept`, undefined, k), 'Deal accepted. The buyer can pay now.');
+        if (a === 'decline') {
+          if (!confirm('Decline this deal? The buyer will see that you said no.')) return;
+          return run(b, () => api('POST', `${base}/decline`, undefined, k), 'Deal declined');
+        }
         if (a === 'request') return run(b, () => api('POST', `${base}/stages/${i}/request`, undefined, k), 'Payment requested from the buyer');
         if (a === 'approve') {
           if (!confirm('Release the payment to the seller? This is final.')) return;
@@ -1589,6 +1711,8 @@
       ${mine ? `<section class="section"><div class="section-head"><h2>Settings</h2></div>
         <label class="switch-row"><span class="sr-ico">${UI.sound.enabled() ? UI.icons.sound : UI.icons.mute}</span><span><b>Sounds</b><span class="muted small">Little sounds when money moves</span></span>
           <input type="checkbox" id="snd" ${UI.sound.enabled() ? 'checked' : ''} /><span class="switch" aria-hidden="true"></span></label>
+        <label class="switch-row"><span class="sr-ico">${UI.icons.wallet}</span><span><b>Currency</b><span class="muted small">Prices and balances are shown in this. CKB still moves over Fiber.</span></span>
+          <select class="cur-select boxed" id="curPick">${Object.entries(CURRENCIES).map(([c, n]) => `<option value="${c}" ${c === myCurrency() ? 'selected' : ''}>${c} \u00b7 ${n}</option>`).join('')}</select></label>
         <a class="switch-row" href="/pin" data-link><span class="sr-ico">${UI.icons.lock}</span><span><b>Transaction PIN</b><span class="muted small">${state.me.pinSet === false ? 'Not set yet. Set it to send money.' : 'Change the 4-digit PIN you pay with'}</span></span><span class="chev">›</span></a>
         <button class="btn btn-ghost btn-block logout" id="lo">${UI.icons.logout}Log out</button></section>` : ''}</div>`;
     $$('[data-verify]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -1600,6 +1724,8 @@
     }));
     const lo = $('#lo');
     if (lo) lo.addEventListener('click', () => logout());
+    const cp = $('#curPick');
+    if (cp) cp.addEventListener('change', () => { store.set('currency', cp.value); toast(`Showing money in ${CURRENCIES[cp.value]}`); });
     const snd = $('#snd');
     if (snd) snd.addEventListener('change', () => {
       UI.sound.set(snd.checked);

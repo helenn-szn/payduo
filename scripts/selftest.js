@@ -513,6 +513,26 @@ async function main() {
     assert.strictEqual((await call('POST', `/api/wallet/topup/${t.ref}/confirm`, { wallet: W.ada })).status, 409);
   });
 
+  await test('Buyer starts a deal: seller must accept before anyone pays; declining cancels it', async () => {
+    const tolu = await ok('GET', '/api/users/@tolucouture');
+    const r = await ok('POST', '/api/orders', { wallet: W.ada, body: { asBuyer: true, sellerAccount: tolu.accountNo, type: 'escrow', title: 'Aso-oke set', priceCkb: 40, priceCurrency: 'GBP', priceAmount: 25 } });
+    assert.strictEqual(r.order.status, 'proposed');
+    assert.strictEqual(r.order.priceCurrency, 'GBP');
+    const id = r.order.id;
+    assert.strictEqual((await call('POST', `/api/orders/${id}/stages/0/pay`, { key: r.buyerKey, wallet: W.ada })).status, 409); // not yet
+    assert.strictEqual((await call('POST', `/api/orders/${id}/accept`, { key: r.buyerKey })).status, 403); // only the seller accepts
+    const mine = (await ok('GET', '/api/wallet/orders', { wallet: W.tolucouture })).find((o) => o.id === id);
+    assert.ok(mine && mine.viewerRole === 'seller');
+    const accepted = await ok('POST', `/api/orders/${id}/accept`, { key: mine.myKey });
+    assert.strictEqual(accepted.stages[0].status, 'awaiting_payment'); // payable at once
+    const paid = await ok('POST', `/api/orders/${id}/stages/0/pay`, { key: r.buyerKey, wallet: W.ada });
+    assert.strictEqual(paid.stages[0].status, 'locked');
+    const r2 = await ok('POST', '/api/orders', { wallet: W.ada, body: { asBuyer: true, sellerAccount: tolu.accountNo, type: 'escrow', title: 'Gele', priceCkb: 5 } });
+    const k2 = (await ok('GET', '/api/wallet/orders', { wallet: W.tolucouture })).find((o) => o.id === r2.order.id).myKey;
+    assert.strictEqual((await ok('POST', `/api/orders/${r2.order.id}/decline`, { key: k2 })).status, 'cancelled');
+    assert.strictEqual((await call('POST', '/api/orders', { wallet: W.ada, body: { asBuyer: true, sellerAccount: '0000000000', type: 'escrow', title: 'x', priceCkb: 1 } })).status, 404);
+  });
+
   await test('Reviewers: own accounts, wrong password refused, deciding needs their PIN, data file is encrypted with a master key', async () => {
     assert.strictEqual((await call('POST', '/api/reviewer/login', { body: { username: 'judge', password: 'nope' } })).status, 401);
     assert.strictEqual((await call('GET', '/api/disputes', { key: 'test-reviewer-key' })).status, 403); // the old shared key is gone

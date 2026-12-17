@@ -124,7 +124,7 @@ class Engine {
   }
 
   recompute(order) {
-    if (order.status === 'cancelled' || order.status === 'awaiting_deposit') return;
+    if (['cancelled', 'awaiting_deposit', 'proposed'].includes(order.status)) return;
     const all = order.stages;
     if (all.every((s) => STAGE_FINAL.has(s.status))) {
       order.status = all.every((s) => s.status === 'released') ? 'completed' : 'closed';
@@ -180,7 +180,9 @@ class Engine {
     const sellerWallet = this.wallets.get(input.sellerWalletId);
     if (!sellerWallet) throw httpError(401, 'Log in to your PayDuo wallet to create an order.');
     // If the buyer is also on PayDuo, link their wallet so the order shows up in their app.
-    const buyerWallet = this.wallets.find(input.buyerWalletId || input.buyerHandle || input.buyerName);
+    const buyerWallet = input.buyerWalletId ? this.wallets.get(input.buyerWalletId) : this.wallets.find(input.buyerHandle || input.buyerName);
+    const byBuyer = input.proposedBy === 'buyer';
+    if (byBuyer && !buyerWallet) throw httpError(401, 'Log in to your PayDuo wallet to request a deal.');
     if (buyerWallet && buyerWallet.id === sellerWallet.id) throw httpError(400, 'The buyer cannot be you.');
     const sellerName = String(input.sellerName || sellerWallet.name).trim();
     const buyerName = buyerWallet ? buyerWallet.name : String(input.buyerName || 'Buyer').trim();
@@ -201,10 +203,15 @@ class Engine {
       buyerWalletId: buyerWallet ? buyerWallet.id : null,
       currency: this.config.currency,
       priceCkb,
+      // The price as the person who made the deal typed it (for showing); CKB is what actually moves.
+      priceCurrency: /^[A-Z]{3}$/.test(String(input.priceCurrency || '')) ? input.priceCurrency : null,
+      priceAmount: Number(input.priceAmount) > 0 ? Math.round(Number(input.priceAmount) * 100) / 100 : null,
+      proposedBy: byBuyer ? 'buyer' : 'seller',
+      plannedDepositCkb: depositCkb,
       holdbackPercent,
       keys: { seller: 'sk_' + token(12), buyer: 'bk_' + token(12) },
       sellerToken,
-      status: depositCkb > 0 ? 'awaiting_deposit' : 'active',
+      status: byBuyer ? 'proposed' : depositCkb > 0 ? 'awaiting_deposit' : 'active',
       deposit: null,
       stages: stages.map((s, i) => ({
         index: i,
@@ -229,7 +236,17 @@ class Engine {
       history: [],
     };
 
-    if (depositCkb > 0) {
+    if (depositCkb > 0 && !byBuyer) await this.makeDeposit(order);
+    const typeName = { deposit_balance: 'Deposit + locked balance', escrow: 'Full escrow', milestones: 'Milestones' }[type];
+    this.log(order, 'created', `${byBuyer ? 'Deal requested by the buyer' : 'Deal created'} (${typeName}): ${priceCkb} CKB` + (depositCkb ? `, deposit ${depositCkb} CKB` : ''));
+    this.store.putOrder(order);
+    return order;
+  }
+
+  async makeDeposit(order) {
+    const depositCkb = order.plannedDepositCkb;
+    {
+      const title = order.title;
       const inv = await this.node(order).newInvoice({
         amountCkb: depositCkb,
         description: `PayDuo deposit: ${title}`,
@@ -244,10 +261,29 @@ class Engine {
         paidAt: null,
       };
     }
-    const typeName = { deposit_balance: 'Deposit + locked balance', escrow: 'Full escrow', milestones: 'Milestones' }[type];
-    this.log(order, 'created', `Deal created (${typeName}): ${priceCkb} CKB` + (depositCkb ? `, deposit ${depositCkb} CKB` : ''));
-    this.store.putOrder(order);
-    return order;
+  }
+
+  // ---------- A deal the buyer asked for: the seller accepts or declines ----------
+
+  async accept(id) {
+    return this.withOrder(id, async (order) => {
+      if (order.status !== 'proposed') throw httpError(409, 'This deal is not waiting for you to accept.');
+      if (order.plannedDepositCkb > 0) {
+        await this.makeDeposit(order);
+        order.status = 'awaiting_deposit';
+      } else {
+        order.status = 'active';
+      }
+      this.log(order, 'accepted', 'The seller accepted the deal.');
+    });
+  }
+
+  async decline(id) {
+    return this.withOrder(id, async (order) => {
+      if (order.status !== 'proposed') throw httpError(409, 'This deal is not waiting for you to accept.');
+      order.status = 'cancelled';
+      this.log(order, 'declined', 'The seller declined the deal. Nobody paid anything.');
+    });
   }
 
   // ---------- Deposit (final, goes to the seller at once) ----------

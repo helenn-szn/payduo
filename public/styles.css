@@ -881,3 +881,21 @@ a.switch-row { text-decoration: none; color: inherit; }
 /* Dollar price box: $ before the number, USD after it */
 .amount-wrap.dollar .cur { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); font-family: var(--display); font-size: 34px; font-weight: 600; color: var(--muted); pointer-events: none; }
 .amount-wrap.dollar .cur:not(:empty) + .input-amount { padding-left: 46px; }
+
+/* ---------- Currency picker, buyer-started deals ---------- */
+.cur-select {
+  position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+  appearance: none; -webkit-appearance: none; border: 1px solid var(--line); background: var(--raise); color: var(--volt);
+  font-weight: 700; font-size: 15px; padding: 8px 28px 8px 12px; border-radius: 12px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--volt) 50%), linear-gradient(135deg, var(--volt) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
+}
+.cur-select.boxed { position: static; transform: none; max-width: 52%; }
+.amount-wrap.dollar .input-amount { padding-right: 110px; }
+.role-pick .pay-opt { text-align: left; width: 100%; color: inherit; font: inherit; grid-template-columns: auto 1fr auto; align-items: center; }
+.role-pick .pay-opt .pay-body { display: grid; gap: 4px; }
+.role-pick .pay-opt .pay-say { margin-top: 0; }
+.role-pick .pay-opt:hover { border-color: var(--volt); }
+.proposal { margin: 18px 0; border: 1px solid rgba(166, 240, 90, 0.35); }
+.proposal .btn-row { margin-top: 4px; }
+.pay-ico svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
