@@ -23,11 +23,12 @@ function makeConfig(overrides = {}, webhookUrl = '') {
     currency: 'Fibt',
     reviewerKey: REVIEWER,
     wallets: [
-      { id: 'tolu', name: "Tolu's Couture", handle: '@tolucouture', rpcUrl: 'http://127.0.0.1:18227', pin: '1111' },
-      { id: 'ada', name: 'Ada', handle: '@ada', rpcUrl: 'http://127.0.0.1:18237', pin: '2222' },
-      { id: 'femi', name: 'Femi Builds', handle: '@femi', rpcUrl: 'http://127.0.0.1:18257', pin: '3333' },
+      { id: 'tolu', name: "Tolu's Couture", handle: '@tolucouture', rpcUrl: 'http://127.0.0.1:18227', pin: '1357', password: 'tolu1111' },
+      { id: 'ada', name: 'Ada', handle: '@ada', rpcUrl: 'http://127.0.0.1:18237', pin: '1357', password: 'ada22222' },
+      { id: 'femi', name: 'Femi Builds', handle: '@femi', rpcUrl: 'http://127.0.0.1:18257', pin: '1357', password: 'femi3333' },
     ],
     signup: { enabled: true },
+    signupPerHour: 50,
     walletHost: { mode: 'mock', firstPort: 18300 },
     bankDesk: { partnerName: 'Test payout partner', rpcUrl: 'http://127.0.0.1:18247', ngnPerCkb: 10, feePercent: 1, banks: [{ code: '058', name: 'GTBank' }] },
     webhookUrl,
@@ -50,8 +51,9 @@ function startApp(config) {
   const { app, engine } = createApp(config);
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
-  const call = async (method, url, { key, body, sellerToken, wallet } = {}) => {
+  const call = async (method, url, { key, body, sellerToken, wallet, pin = '1357' } = {}) => {
     const headers = { 'Content-Type': 'application/json' };
+    if (pin) headers['x-payduo-pin'] = pin;
     if (key) headers['x-payduo-key'] = key;
     if (wallet) headers['x-payduo-wallet'] = wallet;
     if (sellerToken) headers['x-payduo-seller-token'] = sellerToken;
@@ -107,7 +109,7 @@ async function main() {
 
   // Log in to the test wallets.
   const W = {};
-  for (const [u, pin] of [['tolucouture', '1111'], ['@ada', '2222'], ['femi', '3333']]) W[u.replace('@', '')] = (await ok('POST', '/api/login', { body: { username: u, pin } })).walletKey;
+  for (const [u, password] of [['tolucouture', 'tolu1111'], ['@ada', 'ada22222'], ['femi', 'femi3333']]) W[u.replace('@', '')] = (await ok('POST', '/api/login', { body: { username: u, password } })).walletKey;
 
   // Helpers that walk an order forward through the API. Tolu sells, Ada buys and pays from her wallet.
   const create = (body, sellerToken) => ok('POST', '/api/orders', { body, sellerToken, wallet: W.tolucouture });
@@ -357,7 +359,7 @@ async function main() {
 
   await test('Unpaid stage request expires: the stage goes back to "pending" so the seller can ask again', async () => {
     const B = startApp(makeConfig({ invoiceExpirySeconds: 1 }));
-    const wk = (await B.ok('POST', '/api/login', { body: { username: 'tolu', pin: '1111' } })).walletKey;
+    const wk = (await B.ok('POST', '/api/login', { body: { username: 'tolu', password: 'tolu1111' } })).walletKey;
     const c = await B.ok('POST', '/api/orders', { wallet: wk, body: { type: 'escrow', title: 'Bag', priceCkb: 50, buyerHandle: '@ada' } });
     await B.ok('POST', `/api/orders/${c.order.id}/stages/0/request`, { key: c.sellerKey });
     await sleep(1500);
@@ -370,7 +372,7 @@ async function main() {
 
   await test('Unpaid deposit expires: the order is cancelled and nobody pays anything', async () => {
     const B = startApp(makeConfig({ invoiceExpirySeconds: 1 }));
-    const wk = (await B.ok('POST', '/api/login', { body: { username: 'tolu', pin: '1111' } })).walletKey;
+    const wk = (await B.ok('POST', '/api/login', { body: { username: 'tolu', password: 'tolu1111' } })).walletKey;
     const c = await B.ok('POST', '/api/orders', { wallet: wk, body: { title: 'Dress', priceCkb: 50, depositPercent: 50, buyerHandle: '@ada' } });
     await sleep(1500);
     await B.engine.tick();
@@ -429,8 +431,10 @@ async function main() {
 
   // ---------------- wallets ----------------
 
-  await test('Login: wrong PIN refused, wallet routes need a login', async () => {
-    assert.strictEqual((await call('POST', '/api/login', { body: { username: 'ada', pin: '9999' } })).status, 401);
+  await test('Login: wrong password refused, wallet routes need a login, money needs the PIN', async () => {
+    assert.strictEqual((await call('POST', '/api/login', { body: { username: 'ada', password: 'nope1234' } })).status, 401);
+    assert.strictEqual((await call('POST', '/api/wallet/send', { wallet: W.ada, pin: '9999', body: { to: '@femi', amountCkb: 1 } })).status, 403);
+    assert.strictEqual((await call('POST', '/api/wallet/send', { wallet: W.ada, pin: null, body: { to: '@femi', amountCkb: 1 } })).status, 403);
     assert.strictEqual((await call('GET', '/api/wallet')).status, 401);
     assert.strictEqual((await call('POST', '/api/orders', { body: { title: 'x', priceCkb: 1 } })).status, 401);
   });
@@ -506,9 +510,9 @@ async function main() {
 
   await test('Sign-up from scratch: checks every requirement, creates a brand-new wallet, then it can receive', async () => {
     assert.strictEqual((await ok('GET', '/api/signup')).enabled, true);
-    const good = { name: 'Bisi Ade', username: 'bisi', phone: '0803 123 4567', pin: '4321', agree: true };
+    const good = { name: 'Bisi Ade', username: 'bisi', phone: '0803 123 4567', password: 'bisi2026pw', agree: true };
     assert.strictEqual((await call('POST', '/api/signup', { body: { ...good, phone: '12345' } })).status, 400);
-    assert.strictEqual((await call('POST', '/api/signup', { body: { ...good, pin: '12' } })).status, 400);
+    assert.strictEqual((await call('POST', '/api/signup', { body: { ...good, password: 'short1' } })).status, 400);
     assert.strictEqual((await call('POST', '/api/signup', { body: { ...good, agree: false } })).status, 400);
     assert.strictEqual((await call('POST', '/api/signup', { body: { ...good, username: 'ada' } })).status, 409);
     const r = await ok('POST', '/api/signup', { body: good });
@@ -529,8 +533,16 @@ async function main() {
     assert.strictEqual(w.setup.status, 'ready');
     await sleep(500);
     assert.strictEqual((await ok('GET', '/api/wallet', { wallet: r.walletKey })).balance.availableCkb, 1000); // first CKB after activating
-    assert.strictEqual((await call('POST', '/api/login', { body: { username: '@bisi', pin: '9999' } })).status, 401);
-    await ok('POST', '/api/login', { body: { username: '@bisi', pin: '4321' } });
+    assert.strictEqual((await call('POST', '/api/login', { body: { username: '@bisi', password: 'wrong123x' } })).status, 401);
+    const again = await ok('POST', '/api/login', { body: { username: '@bisi', password: 'bisi2026pw' } });
+    assert.strictEqual(again.wallet.pinSet, false); // the PIN comes after the account is made
+    assert.strictEqual((await call('POST', '/api/wallet/send', { wallet: again.walletKey, body: { to: '@ada', amountCkb: 1 } })).status, 409);
+    assert.strictEqual((await call('POST', '/api/wallet/pin', { wallet: again.walletKey, body: { pin: '1111' } })).status, 400); // too easy
+    await ok('POST', '/api/wallet/pin', { wallet: again.walletKey, body: { pin: '1357' } });
+    assert.strictEqual(again.wallet.accountNo.length, 10);
+    assert.strictEqual((await ok('GET', '/api/users/' + again.wallet.accountNo)).handle, '@bisi'); // find people by account number
+    await ok('POST', '/api/logout', { wallet: again.walletKey });
+    assert.strictEqual((await call('GET', '/api/wallet', { wallet: again.walletKey })).status, 401); // logged out for real
     await ok('POST', '/api/wallet/send', { wallet: W.ada, body: { to: '@bisi', amountCkb: 7 } });
     assert.strictEqual((await ok('GET', '/api/wallet', { wallet: r.walletKey })).balance.availableCkb, 1007);
     // Free test CKB from the vault is once a day (the first one came with activation).

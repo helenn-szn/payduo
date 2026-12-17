@@ -14,7 +14,7 @@ const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { Store } = require('./src/store');
-const { WalletRegistry, WalletService, publicWallet } = require('./src/wallets');
+const { WalletRegistry, WalletService, publicWallet, myWallet } = require('./src/wallets');
 const { WalletHost } = require('./src/wallet-host');
 const { Engine, publicView, roleFor, httpError } = require('./src/engine');
 
@@ -70,25 +70,53 @@ function createApp(config) {
 
   const app = express();
   app.use(express.json({ limit: `${Math.ceil(maxUploadMb * 1.4)}mb` })); // base64 uploads are ~1.37x bigger
+  app.disable('x-powered-by');
+  app.set('trust proxy', 'loopback'); // behind Caddy on the same machine: req.ip is the real visitor
   app.use((req, res, next) => {
-    // Let a separately hosted frontend call this API.
+    // Basic browser protections.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer'); // deal links carry keys: never leak them to other sites
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.secure || req.get('x-forwarded-proto') === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    if (!req.path.startsWith('/api/')) {
+      res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; connect-src 'self' https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    }
+    // Let a separately hosted frontend call this API. Logins travel in headers, never cookies.
     res.setHeader('Access-Control-Allow-Origin', config.corsOrigin || '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-payduo-key, x-payduo-seller-token, x-payduo-wallet');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-payduo-key, x-payduo-seller-token, x-payduo-wallet, x-payduo-pin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
   });
-  app.use('/uploads', express.static(uploadsDir));
+  // Evidence files: never run as a page, always downloaded or shown as media.
+  app.use('/uploads', express.static(uploadsDir, { setHeaders: (res) => res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; sandbox") }));
+
+  // Simple per-address limits (in memory): stops password guessing and sign-up floods.
+  const hits = new Map();
+  const limit = (name, max, windowMs) => (req, res, next) => {
+    const k = name + ':' + (req.ip || '');
+    const now = Date.now();
+    const h = hits.get(k) && hits.get(k).reset > now ? hits.get(k) : { n: 0, reset: now + windowMs };
+    h.n += 1;
+    hits.set(k, h);
+    if (h.n > max) return res.status(429).json({ error: 'Too many tries from this network. Please wait a few minutes.' });
+    next();
+  };
   app.use(express.static(path.join(__dirname, 'public')));
 
   const keyOf = (req) => req.get('x-payduo-key') || req.query.key || null;
-  const walletKeyOf = (req) => req.get('x-payduo-wallet') || req.query.wallet || null;
+  const walletKeyOf = (req) => req.get('x-payduo-wallet') || null; // headers only: logins never go in links
   const optionalWallet = (req) => wallets.fromKey(walletKeyOf(req));
   const needWallet = (req) => {
     const w = optionalWallet(req);
     if (!w) throw httpError(401, 'Please log in to your PayDuo wallet.');
     return w;
   };
+  // Money leaving a wallet needs its 4-digit PIN as well as the login.
+  const pinOf = (req) => req.get('x-payduo-pin') || (req.body || {}).pin;
+  const needPin = (req, walletId) => wallets.checkPin(walletId, pinOf(req));
+  const payerOf = (req, order) => (optionalWallet(req) || {}).id || order.buyerWalletId;
 
   const load = (req, roles) => {
     const order = store.getOrder(req.params.id);
@@ -164,7 +192,7 @@ function createApp(config) {
 
   // Demo logins shown on the login screen (only if showDemoLogins is on in config).
   app.get('/api/demo-accounts', route(async () =>
-    config.showDemoLogins === false ? [] : registry.list().map((w) => ({ username: w.handle, name: w.name, pin: w.pin }))
+    config.showDemoLogins === false ? [] : registry.list().filter((w) => w.password).map((w) => ({ username: w.handle, name: w.name, password: w.password, pin: w.pin }))
   ));
 
   // A seller's own orders (the seller token is returned when they create their first order).
@@ -191,19 +219,29 @@ function createApp(config) {
 
   // ----- Deposit -----
   // The buyer pays from their PayDuo wallet (the logged-in one, or the one linked to the order).
-  const payDeposit = act(['buyer'], (req) => engine.payDeposit(req.params.id, (optionalWallet(req) || {}).id));
+  const payDeposit = act(['buyer'], (req) => {
+    needPin(req, payerOf(req, store.getOrder(req.params.id)));
+    return engine.payDeposit(req.params.id, (optionalWallet(req) || {}).id);
+  });
   app.post('/api/orders/:id/deposit/pay', payDeposit);
   app.post('/api/orders/:id/deposit/pay-demo', payDeposit); // old name
 
   // ----- Stages -----
   app.post('/api/orders/:id/stages/:i/request', act(['seller'], (req) => engine.requestStage(req.params.id, req.params.i)));
-  const payStage = act(['buyer'], (req) => engine.payStage(req.params.id, req.params.i, (optionalWallet(req) || {}).id));
+  const payStage = act(['buyer'], (req) => {
+    needPin(req, payerOf(req, store.getOrder(req.params.id)));
+    return engine.payStage(req.params.id, req.params.i, (optionalWallet(req) || {}).id);
+  });
   app.post('/api/orders/:id/stages/:i/pay', payStage);
   app.post('/api/orders/:id/stages/:i/pay-demo', payStage); // old name
   app.post('/api/orders/:id/stages/:i/ship', act(['seller'], (req) => engine.ship(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/delivered', act(['seller', 'reviewer'], (req) => engine.markDelivered(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/submit', act(['seller'], (req) => engine.submitWork(req.params.id, req.params.i, req.body || {})));
-  app.post('/api/orders/:id/stages/:i/approve', act(['buyer'], (req) => engine.approve(req.params.id, req.params.i)));
+  app.post('/api/orders/:id/stages/:i/approve', act(['buyer'], (req) => {
+    const o = store.getOrder(req.params.id);
+    if (o.buyerWalletId) needPin(req, o.buyerWalletId); // releasing money is final: ask for the buyer's PIN
+    return engine.approve(req.params.id, req.params.i);
+  }));
   app.post('/api/orders/:id/stages/:i/problem', act(['buyer'], (req) => engine.openProblem(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/respond', act(['seller'], (req) => engine.respond(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/resolve', act(['reviewer'], (req) => engine.resolve(req.params.id, req.params.i, req.body || {})));
@@ -213,7 +251,13 @@ function createApp(config) {
 
   // ----- Wallet -----
 
-  app.post('/api/login', route(async (req) => wallets.login((req.body || {}).username, (req.body || {}).pin)));
+  app.post('/api/login', limit('login', 30, 15 * 60 * 1000), route(async (req) => wallets.login((req.body || {}).username, (req.body || {}).password)));
+  app.post('/api/logout', route(async (req) => wallets.logout(walletKeyOf(req))));
+  app.post('/api/wallet/pin', route(async (req) => wallets.setPin(needWallet(req).id, req.body || {})));
+  app.get('/api/signup/check', route(async (req) => {
+    const u = String(req.query.username || '').replace(/^@/, '').toLowerCase();
+    return { username: u, valid: /^[a-z0-9_]{3,20}$/.test(u), available: !registry.find(u) };
+  }));
   app.get('/api/signup', route(async () => wallets.signupInfo()));
   app.post('/api/wallet/setup/activate', route(async (req) => {
     const me = needWallet(req);
@@ -235,7 +279,7 @@ function createApp(config) {
     if (!config.reviewerKey || keyOf(req) !== config.reviewerKey) throw httpError(403, 'Reviewer key required.');
     return host.status();
   }));
-  app.post('/api/signup', route(async (req) => wallets.signup(req.body || {})));
+  app.post('/api/signup', limit('signup', config.signupPerHour || 5, 60 * 60 * 1000), route(async (req) => wallets.signup(req.body || {})));
 
   // Look someone up before sending to them.
   app.get('/api/users/:handle', route(async (req) => {
@@ -246,12 +290,12 @@ function createApp(config) {
 
   app.get('/api/wallet', route(async (req) => {
     const me = needWallet(req);
-    return { wallet: publicWallet(me), setup: me.setup || { status: 'ready' }, balance: await wallets.balance(me.id) };
+    return { wallet: myWallet(me), setup: me.setup || { status: 'ready' }, balance: await wallets.balance(me.id) };
   }));
   app.get('/api/wallet/activity', route(async (req) => wallets.activity(needWallet(req).id)));
   app.post('/api/wallet/receive', route(async (req) => wallets.receive(needWallet(req).id, req.body || {})));
-  app.post('/api/wallet/send', route(async (req) => wallets.send(needWallet(req).id, req.body || {})));
-  app.post('/api/wallet/withdraw/chain', route(async (req) => wallets.withdrawToChain(needWallet(req).id, req.body || {})));
+  app.post('/api/wallet/send', route(async (req) => { const me = needWallet(req); needPin(req, me.id); return wallets.send(me.id, req.body || {}); }));
+  app.post('/api/wallet/withdraw/chain', route(async (req) => { const me = needWallet(req); needPin(req, me.id); return wallets.withdrawToChain(me.id, req.body || {}); }));
 
   // Every order this wallet is in, as seller or buyer, with the right key for each.
   app.get('/api/wallet/orders', route(async (req) => {
@@ -269,7 +313,7 @@ function createApp(config) {
   app.get('/api/bank', route(async () => ({ ...wallets.bankInfo(), usdPerCkb: config.usdPerCkb || null, testCkb: (config.testCkb && config.testCkb.amountCkb) || 1000, starterCkb: (config.walletHost || {}).starterCkb || 200 })));
   app.post('/api/bank/quote', route(async (req) => wallets.quote(req.body || {})));
   app.post('/api/bank/resolve', route(async (req) => wallets.resolveAccount(req.body || {})));
-  app.post('/api/wallet/withdraw/bank', route(async (req) => wallets.withdrawToBank(needWallet(req).id, req.body || {})));
+  app.post('/api/wallet/withdraw/bank', route(async (req) => { const me = needWallet(req); needPin(req, me.id); return wallets.withdrawToBank(me.id, req.body || {}); }));
   app.post('/api/wallet/topup', route(async (req) => wallets.startTopUp(needWallet(req).id, req.body || {})));
   app.post('/api/wallet/topup/:ref/confirm', route(async (req) => wallets.confirmTopUp(needWallet(req).id, req.params.ref)));
 

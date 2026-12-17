@@ -16,11 +16,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Wallet logins (filled in by login()). Seller = first wallet in config, buyer = second.
 const WK = {};
+const PIN = {}; // each wallet's transaction PIN, sent with every call that moves money
 
 async function call(method, url, key, body, wallet) {
   const r = await fetch(BASE + url, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(key ? { 'x-payduo-key': key } : {}), ...(wallet ? { 'x-payduo-wallet': wallet } : {}) },
+    headers: { 'Content-Type': 'application/json', 'x-payduo-pin': wallet === WK.seller ? PIN.seller : PIN.buyer, ...(key ? { 'x-payduo-key': key } : {}), ...(wallet ? { 'x-payduo-wallet': wallet } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await r.json();
@@ -54,8 +55,10 @@ async function main() {
   const health = await call('GET', '/api/health');
   if (!health.ok) throw new Error('A wallet node is not answering. Run: npm run check-nodes');
   const [sw, bw] = config.wallets;
-  WK.seller = (await call('POST', '/api/login', null, { username: sw.id, pin: sw.pin })).walletKey;
-  WK.buyer = (await call('POST', '/api/login', null, { username: bw.id, pin: bw.pin })).walletKey;
+  PIN.seller = sw.pin;
+  PIN.buyer = bw.pin;
+  WK.seller = (await call('POST', '/api/login', null, { username: sw.id, password: sw.password })).walletKey;
+  WK.buyer = (await call('POST', '/api/login', null, { username: bw.id, password: bw.password })).walletKey;
   const create = (body) => call('POST', '/api/orders', null, { buyerHandle: bw.handle, ...body }, WK.seller);
   const show = async (who) => {
     const { wallet, balance } = await call('GET', '/api/wallet', null, null, WK[who]);

@@ -35,6 +35,72 @@
   const naira = (ckb) => (state.bank && state.bank.ngnPerCkb ? '₦' + Math.round(ckb * state.bank.ngnPerCkb).toLocaleString('en-NG') : '');
   const initials = (name) => String(name || '?').replace(/^@/, '').split(/[\s']+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 
+  // ---------- Transaction PIN pad ----------
+  // Asks for the 4-digit PIN, then runs fn(pin). A wrong PIN stays on the pad so the person can try again.
+  function withPin(title, fn) {
+    if (state.me && state.me.pinSet === false) {
+      toast('Set your transaction PIN first.', true);
+      go('/pin');
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const sheet = document.createElement('div');
+      sheet.className = 'sheet';
+      sheet.innerHTML = `<div class="sheet-card pinpad" role="dialog" aria-modal="true" aria-label="Enter your PIN">
+        <button class="icon-btn sheet-x" aria-label="Cancel">\u00d7</button>
+        <div class="pin-lock">${UI.icons.lock}</div>
+        <h2>Enter your PIN</h2><p class="muted">${esc(title)}</p>
+        <div class="pin-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <p class="pin-err" role="alert"></p>
+        <input class="pin-hidden" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="4" aria-label="4-digit PIN" />
+        <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '\u232b'].map((k) => k === '' ? '<span></span>' : `<button type="button" data-k="${k}">${k}</button>`).join('')}</div>
+      </div>`;
+      document.body.appendChild(sheet);
+      const inp = sheet.querySelector('.pin-hidden');
+      const dots = [...sheet.querySelectorAll('.pin-dots i')];
+      const err = sheet.querySelector('.pin-err');
+      let pin = '';
+      let working = false;
+      const close = (v) => { sheet.remove(); resolve(v); };
+      const paint = () => dots.forEach((d, i) => d.classList.toggle('on', i < pin.length));
+      const tryPin = async () => {
+        working = true;
+        sheet.querySelector('.pinpad').classList.add('busy');
+        try {
+          const out = await fn(pin);
+          close(out);
+        } catch (e) {
+          sheet.querySelector('.pinpad').classList.remove('busy');
+          working = false;
+          if (/PIN|tries/i.test(e.message)) {
+            err.textContent = e.message;
+            UI.sound.error();
+            sheet.querySelector('.pin-dots').classList.add('shake');
+            setTimeout(() => sheet.querySelector('.pin-dots') && sheet.querySelector('.pin-dots').classList.remove('shake'), 400);
+            pin = ''; inp.value = ''; paint();
+          } else { sheet.remove(); reject(e); }
+        }
+      };
+      const press = (k) => {
+        if (working) return;
+        if (k === '\u232b') pin = pin.slice(0, -1);
+        else if (/\d/.test(k) && pin.length < 4) pin += k;
+        err.textContent = '';
+        inp.value = pin;
+        paint();
+        if (pin.length === 4) tryPin();
+      };
+      sheet.querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => { UI.sound.tap(); press(b.dataset.k); }));
+      inp.addEventListener('input', () => { pin = inp.value.replace(/\D/g, '').slice(0, 4); paint(); if (pin.length === 4) tryPin(); });
+      sheet.addEventListener('keydown', (e) => { if (/^\d$/.test(e.key) && e.target !== inp) press(e.key); if (e.key === 'Backspace' && e.target !== inp) press('\u232b'); if (e.key === 'Escape') close(); });
+      sheet.querySelector('.sheet-x').addEventListener('click', () => close());
+      sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
+      (matchMedia('(pointer: coarse)').matches ? inp : sheet.querySelector('.pinpad')).focus();
+      sheet.querySelector('.pinpad').tabIndex = -1;
+      sheet.querySelector('.pinpad').focus();
+    });
+  }
+
   // 10-digit PayDuo account number, shown like 209 348 1765.
   const acct = (n) => (n ? String(n).replace(/^(\d{3})(\d{3})(\d{4})$/, '$1 $2 $3') : '');
 
@@ -106,6 +172,7 @@
     const headers = { 'Content-Type': 'application/json' };
     if (state.walletKey && opts.wallet !== false) headers['x-payduo-wallet'] = state.walletKey;
     if (opts.key) headers['x-payduo-key'] = opts.key;
+    if (opts.pin) headers['x-payduo-pin'] = opts.pin;
     const r = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     let data = null;
     try { data = await r.json(); } catch { /* empty */ }
@@ -232,6 +299,7 @@
     [/^\/$/, () => (state.walletKey ? viewHome() : viewLogin())],
     [/^\/login$/, viewLogin],
     [/^\/signup$/, viewSignup],
+    [/^\/pin$/, need(viewPin)],
     [/^\/send$/, need(viewSend)],
     [/^\/receive$/, need(viewReceive)],
     [/^\/withdraw$/, need(viewWithdraw)],
@@ -287,7 +355,7 @@
     clearTimers();
     const path = location.pathname;
     const loggedIn = Boolean(state.walletKey);
-    const chrome = loggedIn && !/^\/(login|signup|review)$/.test(path);
+    const chrome = loggedIn && !/^\/(login|signup|review|pin)$/.test(path);
     $('#rail').hidden = !chrome;
     $('#tabbar').hidden = !chrome;
     document.body.classList.toggle('no-chrome', !chrome);
@@ -337,6 +405,7 @@
   }
 
   function logout(nav = true) {
+    if (state.walletKey && nav) api('POST', '/api/logout').catch(() => {});
     state.walletKey = null;
     state.me = null;
     store.set('walletKey', null);
@@ -357,17 +426,17 @@
       <h1>Protect the buyer.<span>Protect the seller.</span></h1>
       <form class="form" id="login">
         <label class="field"><span>Username or account number</span><input class="input" name="username" autocomplete="username" placeholder="@yourname or 10 digits" required /></label>
-        <label class="field"><span>PIN</span><input class="input" name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" required /></label>
+        <label class="field"><span>Password</span><span class="prefix-wrap pw-wrap"><input class="input" name="password" type="password" autocomplete="current-password" placeholder="Your password" required /><button type="button" class="pw-eye" aria-label="Show password">Show</button></span></label>
         <button class="btn btn-volt btn-block" type="submit">Log in</button>
       </form>
       <p class="muted">New here? <a href="/signup" data-link class="link-btn">Create an account</a></p>
       ${demos.length ? `<div class="demo"><p class="muted small">Demo accounts for the hackathon</p>
-        ${demos.map((d) => `<button type="button" data-u="${esc(d.username)}" data-p="${esc(d.pin)}"><span><b>${esc(d.name)}</b><br><span class="muted small">${esc(d.username)}</span></span><span class="muted small">PIN ${esc(d.pin)}</span></button>`).join('')}
+        ${demos.map((d) => `<button type="button" data-u="${esc(d.username)}" data-p="${esc(d.password)}"><span><b>${esc(d.name)}</b><br><span class="muted small">${esc(d.username)}</span></span><span class="muted small right">Password ${esc(d.password)}<br>PIN ${esc(d.pin)}</span></button>`).join('')}
       </div>` : ''}
     </div>`;
     const form = $('#login');
-    const doLogin = async (username, pin) => {
-      const r = await api('POST', '/api/login', { username, pin }, { wallet: false });
+    const doLogin = async (username, password) => {
+      const r = await api('POST', '/api/login', { username, password }, { wallet: false });
       signIn(r);
     };
     const signIn = (r) => {
@@ -377,13 +446,18 @@
       store.set('me', JSON.stringify(r.wallet));
       const back = store.get('afterLogin');
       store.set('afterLogin', null);
-      go(back || '/', true);
+      go(r.wallet.pinSet === false ? '/pin?new=1' : back || '/', true);
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      busy(form.querySelector('button'), () => doLogin(form.username.value, form.pin.value));
+      busy(form.querySelector('button[type=submit]'), () => doLogin(form.username.value, form.password.value));
     });
     $$('.demo button').forEach((b) => b.addEventListener('click', () => busy(b, () => doLogin(b.dataset.u, b.dataset.p))));
+    $('.pw-eye').addEventListener('click', (e) => {
+      const showIt = form.password.type === 'password';
+      form.password.type = showIt ? 'text' : 'password';
+      e.currentTarget.textContent = showIt ? 'Hide' : 'Show';
+    });
   }
 
   // ---------- Sign up ----------
@@ -397,43 +471,143 @@
         <a class="btn btn-volt btn-block" href="/login" data-link>Log in</a></div>`;
       return;
     }
-    view.innerHTML = `<div class="login">${brandLink()}
-      <h1>Create your account</h1>
-      <div class="needs-list"><p>You'll need</p>
-        <ul>
-          <li>Your name</li>
-          <li>A username people can pay you with</li>
-          <li>A Nigerian phone number, for payment alerts</li>
-          <li>A 4 to 6 digit PIN</li>
-        </ul>
-        <p class="muted small">Your NIN or BVN is only needed later, before your first bank withdrawal.</p>
-      </div>
-      <form class="form" id="f">
-        <label class="field"><span>Full name</span><input class="input" name="name" autocomplete="name" required /></label>
-        <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" placeholder="@yourname" required /><small>3 to 20 letters, numbers or _</small></label>
-        <label class="field"><span>Phone number</span><input class="input" name="phone" type="tel" autocomplete="tel" placeholder="0803 123 4567" required /></label>
-        <div class="two">
-          <label class="field"><span>PIN</span><input class="input" name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" required /></label>
-          <label class="field"><span>Confirm PIN</span><input class="input" name="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" required /></label>
-        </div>
-        <label class="check"><input type="checkbox" name="agree" required /> <span>I agree to the PayDuo terms</span></label>
-        <button class="btn btn-volt btn-block" type="submit">Create account</button>
+    const tick = (ok, text) => `<li class="${ok ? 'ok' : ''}">${ok ? UI.icons.check : '<i></i>'}${text}</li>`;
+    view.innerHTML = `<div class="login signup">${brandLink()}
+      <div><h1>Create your account</h1><p class="muted" style="margin-top:10px">Free, and takes about a minute.</p></div>
+      <form class="form" id="f" novalidate>
+        <label class="field"><span>Full name</span><input class="input" name="name" autocomplete="name" placeholder="As it is on your bank account" /><span class="live" data-for="name"></span></label>
+        <label class="field"><span>Username</span><span class="prefix-wrap"><b>@</b><input class="input" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="yourname" /></span><span class="live" data-for="username"></span></label>
+        <label class="field"><span>Phone number</span><span class="prefix-wrap"><b>\u{1F1F3}\u{1F1EC} +234</b><input class="input" name="phone" type="tel" autocomplete="tel-national" placeholder="803 123 4567" /></span><span class="live" data-for="phone"></span></label>
+        <label class="field"><span>Password</span><span class="prefix-wrap pw-wrap"><input class="input" name="password" type="password" autocomplete="new-password" placeholder="Create a password" /><button type="button" class="pw-eye" aria-label="Show password">Show</button></span><span class="live" data-for="password"></span></label>
+        <label class="check"><input type="checkbox" name="agree" /> <span>I agree to the PayDuo terms and privacy policy</span></label>
+        <button class="btn btn-volt btn-block" type="submit" disabled>Create account</button>
+        <p class="muted small center">Next, you'll set a 4-digit PIN to approve payments.</p>
       </form>
       <p class="muted">Already have an account? <a href="/login" data-link class="link-btn">Log in</a></p></div>`;
     const f = $('#f');
+    const live = (n) => $(`.live[data-for="${n}"]`);
+    const ok = { name: false, username: false, phone: false, password: false };
+    const phoneDigits = () => f.phone.value.replace(/\D/g, '').replace(/^234/, '').replace(/^0/, '');
+    const refresh = () => (f.querySelector('[type=submit]').disabled = !(Object.values(ok).every(Boolean) && f.agree.checked));
+    const show = (n, html, cls = '') => { const el = live(n); el.innerHTML = html; el.className = 'live show ' + cls; };
+
+    f.name.addEventListener('input', () => {
+      const v = f.name.value.trim();
+      ok.name = v.length >= 2;
+      show('name', `<ul class="rules">${tick(v.split(/\s+/).length >= 2, 'First and last name')}</ul>`);
+      refresh();
+    });
+    let ut;
+    f.username.addEventListener('input', () => {
+      f.username.value = f.username.value.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+      const v = f.username.value;
+      ok.username = false;
+      refresh();
+      if (!v) return show('username', '');
+      if (v.length < 3) return show('username', `<ul class="rules">${tick(false, 'At least 3 letters or numbers')}</ul>`);
+      show('username', '<span class="muted small">Checking\u2026</span>');
+      clearTimeout(ut);
+      ut = setTimeout(async () => {
+        const r = await api('GET', '/api/signup/check?username=' + encodeURIComponent(v), undefined, { wallet: false }).catch(() => null);
+        if (!r || r.username !== f.username.value) return;
+        ok.username = r.valid && r.available;
+        show('username', ok.username ? `<span class="good">${UI.icons.check} @${esc(v)} is free</span>` : `<span class="bad-text">@${esc(v)} is taken. Try another.</span>`);
+        refresh();
+      }, 350);
+    });
+    f.phone.addEventListener('input', () => {
+      const d = phoneDigits();
+      ok.phone = /^[789][01]\d{8}$/.test(d);
+      show('phone', ok.phone ? `<span class="good">${UI.icons.check} For payment alerts only. Never shown to others.</span>` : `<ul class="rules">${tick(false, '10 digits, like 803 123 4567')}</ul>`);
+      refresh();
+    });
+    f.password.addEventListener('input', () => {
+      const v = f.password.value;
+      const rules = [[v.length >= 8, 'At least 8 characters'], [/[a-z]/i.test(v), 'A letter'], [/\d/.test(v), 'A number']];
+      ok.password = rules.every((r) => r[0]);
+      const score = rules.filter((r) => r[0]).length + (v.length >= 12 ? 1 : 0) + (/[^a-z0-9]/i.test(v) ? 1 : 0);
+      const word = ['Too weak', 'Weak', 'Okay', 'Good', 'Strong', 'Very strong'][score];
+      show('password', `<div class="strength s${score}"><i></i><i></i><i></i><i></i><i></i><span>${word}</span></div><ul class="rules">${rules.map((r) => tick(...r)).join('')}</ul>`);
+      refresh();
+    });
+    $('.pw-eye').addEventListener('click', (e) => {
+      const showIt = f.password.type === 'password';
+      f.password.type = showIt ? 'text' : 'password';
+      e.currentTarget.textContent = showIt ? 'Hide' : 'Show';
+      e.currentTarget.setAttribute('aria-label', showIt ? 'Hide password' : 'Show password');
+    });
+    f.agree.addEventListener('change', refresh);
     f.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (f.pin.value !== f.pin2.value) { toast("The PINs don't match.", true); return; }
       busy(f.querySelector('[type=submit]'), async () => {
-        const r = await api('POST', '/api/signup', { name: f.name.value, username: f.username.value, phone: f.phone.value, pin: f.pin.value, agree: f.agree.checked }, { wallet: false });
+        const r = await api('POST', '/api/signup', { name: f.name.value, username: f.username.value, phone: '0' + phoneDigits(), password: f.password.value, agree: f.agree.checked }, { wallet: false });
         state.walletKey = r.walletKey;
         state.me = r.wallet;
         store.set('walletKey', r.walletKey);
         store.set('me', JSON.stringify(r.wallet));
-        toast('Welcome to PayDuo');
-        go('/', true);
+        UI.sound.success();
+        go('/pin?new=1', true);
       });
     });
+  }
+
+  // ---------- Transaction PIN: create (after sign-up) or change ----------
+
+  async function viewPin() {
+    const view = $('#view');
+    const fresh = new URLSearchParams(location.search).get('new');
+    const w = await api('GET', '/api/wallet');
+    state.me = w.wallet;
+    store.set('me', JSON.stringify(w.wallet));
+    const changing = w.wallet.pinSet;
+    const steps = changing ? ['current', 'new', 'again'] : ['new', 'again'];
+    const words = { current: ['Enter your current PIN', 'To change it, first confirm the one you have.'], new: [changing ? 'Choose a new PIN' : 'Create your transaction PIN', 'You\u2019ll enter it to approve every payment. Keep it different from your password.'], again: ['Enter it again', 'Just to be sure.'] };
+    let at = 0;
+    const got = {};
+    let pin = '';
+    const draw = (err = '') => {
+      const [h, sub] = words[steps[at]];
+      view.innerHTML = `<div class="narrow pin-page">
+        ${fresh ? `<p class="wz-step">Account created \u2713 \u00b7 last step</p>` : back('/me', 'Back to profile')}
+        <div class="pin-lock big">${UI.art.lockBig({ size: 6 })}</div>
+        <h1>${h}</h1><p class="muted">${sub}</p>
+        <div class="pin-dots ${err ? 'shake' : ''}" aria-hidden="true">${[0, 1, 2, 3].map((i) => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join('')}</div>
+        <p class="pin-err" role="alert">${esc(err)}</p>
+        <input class="pin-hidden" type="password" inputmode="numeric" maxlength="4" aria-label="4-digit PIN" autocomplete="off" />
+        <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '\u232b'].map((k) => k === '' ? '<span></span>' : `<button type="button" data-k="${k}">${k}</button>`).join('')}</div>
+      </div>`;
+      $$('[data-k]').forEach((b) => b.addEventListener('click', () => { UI.sound.tap(); press(b.dataset.k); }));
+      const inp = $('.pin-hidden');
+      inp.addEventListener('input', () => { pin = inp.value.replace(/\D/g, '').slice(0, 4); if (pin.length === 4) next(); else draw(); });
+      document.onkeydown = (e) => { if (!$('.pin-page')) { document.onkeydown = null; return; } if (/^\d$/.test(e.key)) press(e.key); if (e.key === 'Backspace') press('\u232b'); };
+    };
+    const press = (k) => {
+      if (k === '\u232b') pin = pin.slice(0, -1);
+      else if (pin.length < 4) pin += k;
+      if (pin.length === 4) next(); else draw();
+    };
+    const next = async () => {
+      const step = steps[at];
+      got[step] = pin;
+      pin = '';
+      if (step === 'new' && (/^(\d)\1{3}$/.test(got.new) || ['1234', '4321', '0000', '1212'].includes(got.new))) { UI.sound.error(); return draw('That PIN is too easy to guess. Pick another.'); }
+      if (step === 'again' && got.again !== got.new) { at = steps.indexOf('new'); UI.sound.error(); return draw('The PINs didn\u2019t match. Start again.'); }
+      if (step !== 'again') { at++; return draw(); }
+      try {
+        const r = await api('POST', '/api/wallet/pin', { pin: got.new, currentPin: got.current });
+        state.me = r.wallet;
+        store.set('me', JSON.stringify(r.wallet));
+        document.onkeydown = null;
+        UI.sound.success();
+        toast(changing ? 'PIN changed' : 'PIN set. Your account is ready.');
+        go(fresh ? '/' : '/me', true);
+      } catch (e) {
+        at = 0;
+        UI.sound.error();
+        draw(e.message);
+      }
+    };
+    draw();
   }
 
   function brandLink() {
@@ -600,7 +774,8 @@
     if (f.to.value) lookup();
     await loadBank();
     const doSend = async (body) => {
-      const r = await api('POST', '/api/wallet/send', body);
+      const r = await withPin(`Send ${body.amountCkb ? fmt(body.amountCkb) + ' CKB' : 'this payment'}${recipient ? ' to ' + recipient.name : ''}`, (pin) => api('POST', '/api/wallet/send', body, { pin }));
+      if (!r) return;
       view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div>
         <p class="big num">${body.amountCkb ? fmt(body.amountCkb) + ' CKB' : 'Paid'}</p>
         <p>${r.to ? `Sent to ${esc(r.to.name)}` : 'Payment request paid'}${r.feeCkb ? `. Network fee ${fmt(r.feeCkb, 8)} CKB` : ''}</p>
@@ -747,7 +922,8 @@
       f.addEventListener('submit', (e) => {
         e.preventDefault();
         busy(f.querySelector('button'), async () => {
-          const p = await api('POST', '/api/wallet/withdraw/bank', { amountCkb: Number(f.amount.value), bankCode: f.bank.value, accountNumber: f.acct.value.trim(), accountName: f.name.value.trim() });
+          const p = await withPin('Withdraw to your bank', (pin) => api('POST', '/api/wallet/withdraw/bank', { amountCkb: Number(f.amount.value), bankCode: f.bank.value, accountNumber: f.acct.value.trim(), accountName: f.name.value.trim() }, { pin }));
+          if (!p) return;
           view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big">₦${Number(p.amountNgn).toLocaleString('en-NG')}</p>
             <p>On its way to ${esc(p.bank)} ${esc(p.accountNumber.slice(0, 3))}****${esc(p.accountNumber.slice(-3))} (simulated)</p>
             <p class="muted small">Reference ${esc(p.ref)}. ${fmt(p.amountCkb)} CKB sent over Fiber.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
@@ -765,7 +941,8 @@
         e.preventDefault();
         if (!confirm(`Withdraw all ${fmt(avail)} CKB to ${f.addr.value.trim().slice(0, 18)}…?`)) return;
         busy(f.querySelector('button'), async () => {
-          const r = await api('POST', '/api/wallet/withdraw/chain', { address: f.addr.value.trim() });
+          const r = await withPin('Withdraw to a CKB address', (pin) => api('POST', '/api/wallet/withdraw/chain', { address: f.addr.value.trim() }, { pin }));
+          if (!r) return;
           view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big num">${fmt(r.amountCkb)} CKB</p>
             <p>Withdrawal started. It arrives after the CKB network confirms it.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
         });
@@ -1216,13 +1393,17 @@
       return '';
     };
 
-    const run = async (btn, fn, msg) => busy(btn, async () => {
-      order = await fn();
-      if (order && order.id && role === 'seller' && !order.buyerKey) await load();
-      openForm = null;
-      draw();
-      if (msg) toast(msg);
-    });
+    const run = async (btn, fn, msg, raw) => {
+      const doIt = async () => {
+        order = await fn();
+        if (order && order.id && role === 'seller' && !order.buyerKey) await load();
+        openForm = null;
+        draw();
+        if (msg) toast(msg);
+        return true;
+      };
+      return raw ? doIt() : busy(btn, doIt);
+    };
 
     const wire = () => {
       const base = `/api/orders/${id}`;
@@ -1235,12 +1416,13 @@
         const i = b.dataset.i;
         const a = b.dataset.act;
         if (a === 'login') { store.set('afterLogin', location.pathname + location.search); go('/login'); return; }
-        if (a === 'pay') return run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, undefined, k), i == null ? 'Deposit paid' : 'Paid and locked');
-        if (a === 'paybank') return busy(b, () => bankSheet(Number(b.dataset.amt), order.title, () => run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, undefined, k), i == null ? 'Deposit paid' : 'Paid and locked')));
+        const payNow = () => withPin(`Pay for ${order.title}`, (pin) => run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, undefined, { ...k, pin }), i == null ? 'Deposit paid' : 'Paid and locked', true));
+        if (a === 'pay') return payNow();
+        if (a === 'paybank') return busy(b, () => bankSheet(Number(b.dataset.amt), order.title, payNow));
         if (a === 'request') return run(b, () => api('POST', `${base}/stages/${i}/request`, undefined, k), 'Payment requested from the buyer');
         if (a === 'approve') {
           if (!confirm('Release the payment to the seller? This is final.')) return;
-          return run(b, () => api('POST', `${base}/stages/${i}/approve`, undefined, k), 'Payment released');
+          return withPin(`Release the payment for ${order.title}`, (pin) => run(b, () => api('POST', `${base}/stages/${i}/approve`, undefined, { ...k, pin }), 'Payment released', true));
         }
         if (a === 'cancel') {
           if (!confirm('Cancel this deal? Any deposit already paid stays with the seller.')) return;
@@ -1315,6 +1497,7 @@
       ${mine ? `<section class="section"><div class="section-head"><h2>Settings</h2></div>
         <label class="switch-row"><span class="sr-ico">${UI.sound.enabled() ? UI.icons.sound : UI.icons.mute}</span><span><b>Sounds</b><span class="muted small">Little sounds when money moves</span></span>
           <input type="checkbox" id="snd" ${UI.sound.enabled() ? 'checked' : ''} /><span class="switch" aria-hidden="true"></span></label>
+        <a class="switch-row" href="/pin" data-link><span class="sr-ico">${UI.icons.lock}</span><span><b>Transaction PIN</b><span class="muted small">${state.me.pinSet === false ? 'Not set yet. Set it to send money.' : 'Change the 4-digit PIN you pay with'}</span></span><span class="chev">›</span></a>
         <button class="btn btn-ghost btn-block logout" id="lo">${UI.icons.logout}Log out</button></section>` : ''}</div>`;
     $$('[data-verify]').forEach((btn) => btn.addEventListener('click', async () => {
       const p = rep.proofs[Number(btn.dataset.verify)];

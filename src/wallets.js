@@ -87,6 +87,30 @@ function publicWallet(w) {
   return w ? { id: w.id, name: w.name, handle: w.handle, accountNo: w.accountNo || null } : null;
 }
 
+// What the owner of a wallet sees about their own account.
+function myWallet(w) {
+  return w ? { ...publicWallet(w), pinSet: hasPin(w) } : null;
+}
+
+function hasPin(w) {
+  return Boolean(w.pinHash || w.pin);
+}
+
+// Compare two secrets without leaking how much of them matched.
+function same(a, b) {
+  const x = Buffer.from(String(a ?? ''));
+  const y = Buffer.from(String(b ?? ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+const PASSWORD_RULES = 'Use at least 8 characters, with a letter and a number.';
+const goodPassword = (pw) => typeof pw === 'string' && pw.length >= 8 && pw.length <= 128 && /[a-z]/i.test(pw) && /\d/.test(pw);
+
+// Too many wrong tries locks the door for a while (per wallet, for passwords and for PINs).
+const MAX_TRIES = 5;
+const LOCK_MS = 15 * 60 * 1000;
+const SESSION_MS = 7 * 24 * 60 * 60 * 1000; // a login lasts 7 days on that device
+
 // A random 10-digit account number, like a bank account number (never starts with 0).
 function newAccountNo(taken) {
   for (;;) {
@@ -102,6 +126,7 @@ class WalletService {
     this.store = store;
     this.registry = registry;
     this.config = config;
+    this.tries = {};
     for (const u of Object.values(store.data.users)) registry.add(u); // people who signed up
     for (const w of registry.list()) this.giveAccountNo(w);
     const bank = config.bankDesk || {};
@@ -121,23 +146,88 @@ class WalletService {
 
   // --- logging in (demo: a short PIN per wallet, set in config.json) ---
 
-  login(who, pin) {
+  // --- locks after too many wrong tries ---
+  tooMany(kind, id) {
+    const t = (this.tries[kind + ':' + id] ||= { n: 0, until: 0 });
+    if (t.until > Date.now()) {
+      const mins = Math.ceil((t.until - Date.now()) / 60000);
+      throw httpError(429, `Too many wrong tries. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
+    }
+    return t;
+  }
+  failed(t) {
+    t.n += 1;
+    if (t.n >= MAX_TRIES) { t.n = 0; t.until = Date.now() + LOCK_MS; }
+  }
+
+  // --- logging in: username or account number + password. Each login is a new session. ---
+  login(who, password) {
     const w = this.registry.find(who);
-    const ok = w && (w.pinHash ? hashPin(pin, w.salt) === w.pinHash : w.pin && String(pin) === w.pin);
-    if (!ok) throw httpError(401, 'Wrong username or PIN.');
-    const keys = this.store.data.walletKeys;
-    if (!keys[w.id]) {
-      keys[w.id] = 'wk_' + token(16);
+    const t = this.tooMany('login', w ? w.id : String(who || '').toLowerCase());
+    let ok = false;
+    if (w && w.passwordHash) ok = same(hashPin(password, w.salt), w.passwordHash);
+    else if (w && w.password) ok = same(password, w.password); // demo accounts from config
+    else if (w && w.pinHash) ok = same(hashPin(password, w.salt), w.pinHash); // accounts made before passwords
+    if (!ok) {
+      this.failed(t);
+      throw httpError(401, 'Wrong username or password.');
+    }
+    t.n = 0;
+    const token = 'ws_' + crypto.randomBytes(24).toString('hex');
+    const sessions = this.store.data.sessions;
+    for (const [k, v] of Object.entries(sessions)) if (v.exp < Date.now()) delete sessions[k];
+    sessions[token] = { walletId: w.id, exp: Date.now() + SESSION_MS, at: now() };
+    this.store.save();
+    return { walletKey: token, wallet: myWallet(w) };
+  }
+
+  logout(key) {
+    if (key && this.store.data.sessions[key]) {
+      delete this.store.data.sessions[key];
       this.store.save();
     }
-    return { walletKey: keys[w.id], wallet: publicWallet(w) };
+    return { ok: true };
+  }
+
+  // --- transaction PIN: set after sign-up, asked before money leaves the wallet ---
+  setPin(walletId, { pin, currentPin } = {}) {
+    const w = this.registry.get(walletId);
+    if (!/^\d{4}$/.test(String(pin || ''))) throw httpError(400, 'Your PIN must be exactly 4 digits.');
+    if (/^(\d)\1{3}$/.test(pin) || ['1234', '4321', '0000', '1212'].includes(pin)) throw httpError(400, 'That PIN is too easy to guess. Pick another.');
+    if (hasPin(w)) this.checkPin(walletId, currentPin);
+    const u = this.store.data.users[walletId];
+    if (!u) throw httpError(400, 'Demo accounts keep their PIN from the settings file.');
+    u.pinSalt = u.pinSalt || token(8);
+    u.pinHash = hashPin(pin, u.pinSalt);
+    w.pinSalt = u.pinSalt;
+    w.pinHash = u.pinHash;
+    this.store.save();
+    return { wallet: myWallet(w) };
+  }
+
+  checkPin(walletId, pin) {
+    const w = this.registry.get(walletId);
+    if (!w) throw httpError(404, 'Wallet not found.');
+    if (!hasPin(w)) throw httpError(409, 'Set your transaction PIN first (Profile).');
+    const t = this.tooMany('pin', w.id);
+    const ok = w.pinHash ? same(hashPin(pin, w.pinSalt || w.salt), w.pinHash) : same(pin, w.pin);
+    if (!ok) {
+      this.failed(t);
+      throw httpError(403, 'Wrong PIN.');
+    }
+    t.n = 0;
+    return true;
   }
 
   fromKey(key) {
     if (!key) return null;
-    const keys = this.store.data.walletKeys;
-    const id = Object.keys(keys).find((k) => keys[k] === key);
-    return id ? this.registry.get(id) : null;
+    const s = this.store.data.sessions[key];
+    if (!s) return null;
+    if (s.exp < Date.now()) {
+      delete this.store.data.sessions[key];
+      return null;
+    }
+    return this.registry.get(s.walletId);
   }
 
   // --- signing up ---
@@ -147,7 +237,7 @@ class WalletService {
     return { enabled: Boolean(this.host && this.host.enabled()) };
   }
 
-  async signup({ name, username, phone, pin, agree }) {
+  async signup({ name, username, phone, password, agree }) {
     if (!this.signupInfo().enabled) throw httpError(403, 'Sign-up is closed on this server.');
     const n = String(name || '').trim();
     const u = normHandle(username);
@@ -156,15 +246,15 @@ class WalletService {
     if (!/^[a-z0-9_]{3,20}$/.test(u)) throw httpError(400, 'Usernames use 3 to 20 letters, numbers or _.');
     if (this.registry.find(u)) throw httpError(409, 'That username is taken.');
     if (!/^(\+234|0)[789][01]\d{8}$/.test(ph)) throw httpError(400, 'Enter a Nigerian phone number, like 0803 123 4567.');
-    if (!/^\d{4,6}$/.test(String(pin || ''))) throw httpError(400, 'Your PIN must be 4 to 6 digits.');
+    if (!goodPassword(password)) throw httpError(400, PASSWORD_RULES);
     if (!agree) throw httpError(400, 'Please accept the terms to continue.');
     const salt = token(8);
-    const user = { id: 'u_' + token(5), name: n, handle: '@' + u, phone: ph, salt, pinHash: hashPin(pin, salt), createdAt: now() };
+    const user = { id: 'u_' + token(5), name: n, handle: '@' + u, phone: ph, salt, passwordHash: hashPin(password, salt), createdAt: now() };
     this.host.create(user); // fills in rpcUrl and starts setting up the wallet in the background
     this.store.data.users[user.id] = user;
     this.store.save();
     this.giveAccountNo(this.registry.add(user));
-    return this.login(u, pin);
+    return this.login(u, password);
   }
 
   // Free test CKB from PayDuo's vault (the hub), paid over Fiber. Once a day per wallet.
@@ -526,4 +616,4 @@ class WalletService {
   }
 }
 
-module.exports = { WalletRegistry, WalletService, publicWallet, normHandle };
+module.exports = { WalletRegistry, WalletService, publicWallet, myWallet, normHandle };

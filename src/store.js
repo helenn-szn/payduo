@@ -16,6 +16,7 @@ class Store {
     this.data.orders = this.data.orders || {};
     this.data.sellers = this.data.sellers || {};
     this.data.walletKeys = this.data.walletKeys || {}; // wallet id -> login key
+    this.data.sessions = this.data.sessions || {}; // login token -> { walletId, exp }
     this.data.accountNos = this.data.accountNos || {}; // wallet id -> 10-digit PayDuo account number
     this.data.walletTx = this.data.walletTx || {}; // wallet id -> list of activity entries
     this.data.payouts = this.data.payouts || {};

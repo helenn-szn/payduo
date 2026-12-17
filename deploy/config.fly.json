@@ -10,7 +10,7 @@
       "handle": "@tolucouture",
       "rpcUrl": "http://127.0.0.1:8227",
       "p2pPort": 8228,
-      "pin": "1111"
+      "pin": "1111", "password": "tolu1111"
     }
   ],
   "bankDesk": {

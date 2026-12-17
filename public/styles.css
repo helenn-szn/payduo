@@ -763,3 +763,61 @@ h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; }
 .input-amount, .done .big, .pay-amt { font-weight: 600; letter-spacing: -0.03em; }
 .acct-big { font-weight: 700; letter-spacing: .02em; }
 .brand-word { font-weight: 800; letter-spacing: 0; }
+
+/* ---------- Sign-up: hints that appear as you type ---------- */
+.signup { gap: 24px; }
+.signup h1 { font-size: clamp(32px, 8vw, 44px); }
+.prefix-wrap { position: relative; display: flex; align-items: center; }
+.prefix-wrap > b {
+  position: absolute; left: 16px; color: var(--muted); font-weight: 600; pointer-events: none; font-size: 16px;
+}
+.prefix-wrap .input { width: 100%; }
+.prefix-wrap > b + .input { padding-left: 38px; }
+.prefix-wrap > b:not(:only-child) { white-space: nowrap; }
+.field [name=phone] { padding-left: 92px !important; }
+.pw-wrap .input { padding-right: 70px; }
+.pw-eye { position: absolute; right: 10px; border: 0; background: var(--raise); color: var(--text); font-weight: 600; font-size: 13px; padding: 7px 10px; border-radius: 10px; cursor: pointer; }
+.live { display: none; }
+.live.show { display: block; animation: enter .2s ease-out both; }
+.rules { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.rules li { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.rules li i { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--line); flex: none; margin: 0 2px; }
+.rules li .ico { width: 18px; height: 18px; color: var(--volt); stroke-width: 2.6; }
+.rules li.ok { color: var(--text); }
+.good { display: inline-flex; align-items: center; gap: 6px; color: var(--volt); font-size: 14px; }
+.good .ico { width: 18px; height: 18px; stroke-width: 2.6; }
+.bad-text { color: var(--alarm); font-size: 14px; }
+.strength { display: grid; grid-template-columns: repeat(5, 1fr) auto; gap: 4px; align-items: center; margin: 4px 0 6px; }
+.strength i { height: 4px; border-radius: 4px; background: var(--line); }
+.strength span { font-size: 13px; color: var(--muted); padding-left: 8px; }
+.strength.s1 i:nth-child(-n+1), .strength.s2 i:nth-child(-n+2) { background: var(--alarm); }
+.strength.s3 i:nth-child(-n+3) { background: var(--amber); }
+.strength.s4 i:nth-child(-n+4), .strength.s5 i:nth-child(-n+5) { background: var(--volt); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.right { text-align: right; }
+
+/* ---------- PIN pad ---------- */
+.pinpad, .pin-page { text-align: center; justify-items: center; }
+.pin-page { display: grid; gap: 10px; padding-top: 20px; }
+.pin-page h1 { font-size: clamp(26px, 6vw, 34px); }
+.pin-page .muted { max-width: 34ch; }
+.pin-lock { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: var(--volt-soft); color: var(--volt); margin: 4px auto 6px; }
+.pin-lock.big { width: auto; height: auto; background: none; }
+.pin-lock.big .pix { width: 84px; }
+.pin-dots { display: flex; justify-content: center; gap: 18px; margin: 18px 0 4px; }
+.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); transition: background .12s, transform .12s; }
+.pin-dots i.on { background: var(--volt); border-color: var(--volt); transform: scale(1.12); }
+.pin-dots.shake { animation: shake .35s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.pin-err { color: var(--alarm); min-height: 22px; font-size: 14px; }
+.pin-hidden { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.keypad { display: grid; grid-template-columns: repeat(3, 76px); gap: 12px 22px; justify-content: center; margin-top: 6px; }
+.keypad button {
+  width: 76px; height: 64px; border-radius: 20px; border: 1px solid var(--line); background: var(--raise);
+  font-family: var(--display); font-size: 26px; font-weight: 600; cursor: pointer; transition: background .1s, transform .1s;
+}
+.keypad button:active { transform: scale(.94); background: var(--volt-soft); }
+.pinpad.busy .keypad { opacity: .4; pointer-events: none; }
+.pinpad h2 { font-size: 24px; }
+a.switch-row { text-decoration: none; color: inherit; }
+.chev { font-size: 26px; color: var(--muted); line-height: 1; }
