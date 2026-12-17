@@ -171,15 +171,10 @@ The deal rules stop the buyer and seller from cheating each other. With hosted w
 
 ## Roadmap
 
-1. **Keep my own keys for everyone:** it's built (a browser node, below). Next is making it the default on phones, with a recovery phrase, and moving the server nodes to fnn 0.10.1.
+1. **Keep my own keys for everyone:** it's built (a browser node, below). Next is making it the default on phones, with a recovery phrase.
 2. A real NGN bank partner for transfers in and out, and **stablecoin (RUSD) balances** so prices don't move with CKB.
 3. Dispute evidence from delivery partners (GIG, Kwik) to auto-release.
 4. Mainnet pilot with 20 Lagos sellers.
-
-## Team
-
-- _Name_: _role_
-- _Name_: _role_
 
 AI tools (Claude) were used for coding help, design and documentation, as the hackathon rules allow.
 
