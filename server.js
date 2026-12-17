@@ -88,7 +88,8 @@ function createApp(config) {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (req.secure || req.get('x-forwarded-proto') === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     if (!req.path.startsWith('/api/')) {
-      res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; connect-src 'self' https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+      if (req.path === '/own') { res.setHeader('Cross-Origin-Opener-Policy', 'same-origin'); res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp'); }
+      res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; connect-src 'self' https: wss:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     }
     // Let a separately hosted frontend call this API. Logins travel in headers, never cookies.
     res.setHeader('Access-Control-Allow-Origin', config.corsOrigin || '*');
@@ -338,6 +339,44 @@ function createApp(config) {
     return { setup: u.setup };
   }));
   // For the team: how sign-up wallets are made, and PayDuo's starter-CKB account to fund from the faucet.
+  // ---- Keep my own keys: the user's Fiber node runs in their browser ----
+  const OWN = Object.assign({ starterCkb: 330, channelCkb: 200, ckbRpc: 'https://testnet.ckbapp.dev/' }, config.ownWallet || {});
+  app.get('/api/own/gateway', route(async () => {
+    const g = await host.gateway(process.env.PUBLIC_HOST || config.publicHost || null);
+    return { ...g, network: (config.walletHost && config.walletHost.network) || 'testnet', ckbRpc: OWN.ckbRpc, starterCkb: OWN.starterCkb, channelCkb: OWN.channelCkb };
+  }));
+  app.post('/api/own/fund', limit('ownfund', 3, 60 * 60 * 1000), route(async (req) => {
+    const w = needWallet(req);
+    const args = String((req.body || {}).lockArgs || '');
+    if (!/^0x[0-9a-f]{40}$/i.test(args)) throw httpError(400, 'That is not a CKB key.');
+    store.data.own = store.data.own || {};
+    const user = store.data.own[w.id] = store.data.own[w.id] || {};
+    if (user.ownFundedAt) throw httpError(409, 'Your own wallet already got its starter test CKB.');
+    const { scriptToAddress } = require('./src/ckb-address');
+    const address = scriptToAddress(args, 'ckt');
+    const out = await host.sendStarterCkb(address, OWN.starterCkb);
+    user.ownFundedAt = Date.now();
+    user.ownLockArgs = args;
+    store.save();
+    audit('own_wallet_funded', { wallet: w.id, ip: req.ip });
+    return { address, ckb: OWN.starterCkb, tx: (String(out).match(/0x[0-9a-f]{64}/i) || [null])[0] };
+  }));
+  app.get('/api/own/balance', route(async (req) => {
+    const args = String(req.query.lockArgs || '');
+    if (!/^0x[0-9a-f]{40}$/i.test(args)) throw httpError(400, 'That is not a CKB key.');
+    return { ckb: await host.chainCapacity(args) };
+  }));
+  app.post('/api/own/link', route(async (req) => {
+    const w = needWallet(req);
+    const pubkey = String((req.body || {}).pubkey || '');
+    if (!/^(0x)?[0-9a-f]{66}$/i.test(pubkey)) throw httpError(400, 'That is not a Fiber node ID.');
+    store.data.own = store.data.own || {};
+    const user = store.data.own[w.id] = store.data.own[w.id] || {};
+    user.ownNodePubkey = pubkey;
+    store.save();
+    return { ok: true };
+  }));
+
   app.get('/api/proof', route(async () => {
     const p = await host.proof();
     const orders = Object.values(store.data.orders || {});

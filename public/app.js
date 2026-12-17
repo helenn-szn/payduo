@@ -341,6 +341,7 @@
     [/^\/o\/([^/]+)$/, (m) => viewOrder(m[1])],
     [/^\/review$/, viewReview],
     [/^\/proof$/, viewProof],
+    [/^\/own$/, need(viewOwn)],
     [/^\/pay\/(\d{10})$/, viewPay],
   ];
 
@@ -978,6 +979,212 @@
         </tbody></table></section>
       <footer class="land-foot"><p><b>Honest note:</b> this is the CKB testnet, so the CKB here has no money value. Bank transfer and card top-ups in the app are simulated.</p></footer>
     </div>`;
+  }
+
+  // ---------- Keep my own keys: a Fiber node in this browser ----------
+  // The node's keys are made here and saved in this browser only, locked with the user's own
+  // password (PBKDF2 + AES-GCM). PayDuo's server never sees them, so it cannot move this money.
+
+  const own = { fiber: null, info: null, gw: null };
+  const hex = (u8) => '0x' + [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const unhex = (h) => new Uint8Array(h.replace(/^0x/, '').match(/../g).map((x) => parseInt(x, 16)));
+  const ckbHex = (ckb) => '0x' + (BigInt(Math.round(ckb * 1e8))).toString(16);
+  const hexCkb = (h) => Number(BigInt(h || '0x0')) / 1e8;
+  const ownKeyName = () => `payduo.own.${state.me && state.me.id}`;
+
+  async function passKey(password, salt) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function sealKeys(keys, password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await passKey(password, salt), new TextEncoder().encode(JSON.stringify(keys))));
+    return { v: 1, salt: hex(salt), iv: hex(iv), ct: hex(ct) };
+  }
+  async function openKeys(box, password) {
+    try {
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unhex(box.iv) }, await passKey(password, unhex(box.salt)), unhex(box.ct));
+      return JSON.parse(new TextDecoder().decode(pt));
+    } catch { throw new Error('That password doesn\u2019t open this wallet.'); }
+  }
+
+  async function startOwnNode(keys, say) {
+    if (own.fiber) return own.info;
+    own.gw = own.gw || await api('GET', '/api/own/gateway', undefined, { wallet: false });
+    if (!own.gw.hubWss) throw new Error('Own wallets aren\u2019t switched on for this server yet.');
+    say('Downloading the Fiber engine (about 16 MB, only the first time)…');
+    const mod = await import('/vendor/fiber-js-0.10.1.js');
+    const fiber = new mod.Fiber();
+    let yaml = fiber.getDefaultConfig(own.gw.network === 'mainnet' ? 'mainnet' : 'testnet', own.gw.ckbRpc);
+    // Browsers can only use websockets: drop the TCP bootnodes, listen nowhere, use PayDuo's hub over wss.
+    yaml = yaml.replace(/listening_addr:.*\n/, 'listening_addr: "/ip4/127.0.0.1/tcp/8228"\n')
+      .replace(/bootnode_addrs:\n(\s+-.*\n)+/, `bootnode_addrs:\n    - "${own.gw.hubWss}"\n`)
+      .replace(/announce_listening_addr:.*\n/, 'announce_listening_addr: false\n');
+    say('Starting your Fiber node in this browser…');
+    await Promise.race([
+      fiber.start(yaml, unhex(keys.fiber), unhex(keys.ckb), undefined, 'error', `/payduo-own-${state.me.id}`),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('it took too long to reach the CKB testnet. Check your connection and try again.')), 120000)),
+    ]);
+    own.fiber = fiber;
+    own.info = await fiber.nodeInfo();
+    api('POST', '/api/own/link', { pubkey: own.info.pubkey }).catch(() => {});
+    return own.info;
+  }
+
+  async function ownChannels() {
+    const r = await own.fiber.listChannels({});
+    return r.channels || [];
+  }
+
+  async function viewOwn() {
+    const view = $('#view');
+    if (!window.crossOriginIsolated) {
+      // The Fiber engine needs a cross-origin-isolated page: those headers only arrive on a full load.
+      view.innerHTML = '<div class="narrow"><p class="muted">Opening your own wallet…</p></div>';
+      if (!sessionStorage.getItem('pd.ownReload')) { sessionStorage.setItem('pd.ownReload', '1'); location.reload(); return; }
+      sessionStorage.removeItem('pd.ownReload');
+      view.innerHTML = `<div class="narrow">${back('/me', 'Back to profile')}<div class="empty">This browser can\u2019t run a Fiber node on this page. Try the latest Chrome, Edge or Firefox.</div></div>`;
+      return;
+    }
+    sessionStorage.removeItem('pd.ownReload');
+    const box = JSON.parse(store.get(ownKeyName()) || 'null');
+    const head = `${back('/me', 'Back to profile')}<div class="page-head"><h1>Keep my own keys</h1>
+      <p class="muted">This wallet is a Fiber node that runs inside this browser. Its keys are made here and never leave this device, so PayDuo can\u2019t move this money. Only you can.</p></div>`;
+    if (own.fiber) return ownDashboard();
+    view.innerHTML = `<div class="narrow own">${head}
+      <div class="own-art">${UI.art.lockBig({ size: 6 })}</div>
+      <form class="form" id="ownForm">
+        <label class="field"><span>${box ? 'Your wallet password' : 'Make a password for this wallet'}</span>
+          <input class="input" name="pw" type="password" minlength="8" autocomplete="${box ? 'current-password' : 'new-password'}" required placeholder="At least 8 characters" /></label>
+        ${box ? '' : '<p class="muted small">This password locks your keys on this device. PayDuo can\u2019t reset it. You\u2019ll get a backup file to keep.</p>'}
+        <button class="btn btn-volt btn-block" type="submit">${box ? 'Unlock my wallet' : 'Create my own wallet'}</button>
+        <p class="muted small" id="ownSay" aria-live="polite"></p>
+      </form>
+      ${box ? `<p class="muted small center"><button type="button" class="link-btn" id="ownBackup">Download backup file</button></p>` : ''}
+    </div>`;
+    const say = (t) => { $('#ownSay').textContent = t; };
+    const form = $('#ownForm');
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy(form.querySelector('button[type=submit]'), async () => {
+        const pw = form.pw.value;
+        let keys;
+        if (box) keys = await openKeys(box, pw);
+        else {
+          keys = { fiber: hex(crypto.getRandomValues(new Uint8Array(32))), ckb: hex(crypto.getRandomValues(new Uint8Array(32))) };
+          const sealed = await sealKeys(keys, pw);
+          store.set(ownKeyName(), JSON.stringify(sealed));
+          downloadBackup(sealed);
+        }
+        try { await startOwnNode(keys, say); } catch (err) { say(''); throw new Error(`Your node didn\u2019t start: ${err.message || err}`); }
+        ownDashboard();
+      });
+    });
+    const b = $('#ownBackup');
+    if (b) b.addEventListener('click', () => downloadBackup(box));
+  }
+
+  function downloadBackup(sealed) {
+    const blob = new Blob([JSON.stringify({ app: 'PayDuo own wallet', wallet: state.me.handle, ...sealed }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `payduo-own-wallet-${String(state.me.handle).replace('@', '')}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  async function ownDashboard() {
+    const view = $('#view');
+    const lockArgs = own.info.default_funding_lock_script && own.info.default_funding_lock_script.args;
+    view.innerHTML = `<div class="narrow own">${back('/me', 'Back to profile')}
+      <div class="page-head"><h1>My own wallet</h1><p class="muted">Running in this browser. Keep this tab open while you pay or get paid.</p></div>
+      <div class="bal-card own-bal"><span class="muted small">Ready to spend on Fiber</span><b id="ownBal" class="num">…</b><span class="muted small" id="ownUsd"></span></div>
+      <ol class="own-steps" id="ownSteps">
+        <li data-s="node" class="ok"><span class="tick"></span><div><b>Your node is running</b><span class="muted small num wrap">${esc(own.info.pubkey)}</span></div></li>
+        <li data-s="peer"><span class="tick"></span><div><b>Connected to PayDuo\u2019s Fiber hub</b><span class="muted small" data-m></span></div></li>
+        <li data-s="fund"><span class="tick"></span><div><b>Test CKB on your own key</b><span class="muted small" data-m></span></div></li>
+        <li data-s="chan"><span class="tick"></span><div><b>Payment channel open</b><span class="muted small" data-m></span></div></li>
+      </ol>
+      <div id="ownPay"></div>
+      <p class="muted small">Your node ID and on-chain key belong to this browser only. To use this wallet on another device, keep the backup file and your password.</p>
+    </div>`;
+    const step = (s, ok, msg) => { const li = $(`#ownSteps [data-s="${s}"]`); if (!li) return; li.classList.toggle('ok', !!ok); if (msg !== undefined) li.querySelector('[data-m]').textContent = msg; };
+
+    // 1. Peer with the hub
+    try {
+      const peers = await own.fiber.listPeers();
+      if (!(peers.peers || []).some((p) => p.pubkey === own.gw.hubPubkey)) await own.fiber.connectPeer({ address: own.gw.hubWss });
+      step('peer', true, 'Over a secure websocket');
+    } catch (err) { step('peer', false, `Couldn\u2019t reach the hub yet: ${err.message || err}`); }
+
+    // 2. Channel or funding
+    const refresh = async () => {
+      const chans = await ownChannels().catch(() => []);
+      const ready = chans.filter((c) => /READY/i.test(c.state.state_name));
+      const pending = chans.filter((c) => !/READY|CLOSED/i.test(c.state.state_name));
+      const bal = ready.reduce((n, c) => n + hexCkb(c.local_balance), 0);
+      $('#ownBal').textContent = `${bal.toLocaleString(undefined, { maximumFractionDigits: 2 })} CKB`;
+      $('#ownUsd').textContent = usd(1) ? `About ${usd(bal)}` : '';
+      if (ready.length) { step('fund', true, 'Done'); step('chan', true, `${ready.length} open with the PayDuo hub`); renderOwnPay(); return true; }
+      if (pending.length) { step('fund', true, 'Done'); step('chan', false, 'Opening… the funding transaction is being confirmed on CKB (a minute or two)'); return false; }
+      const onChain = lockArgs ? (await api('GET', `/api/own/balance?lockArgs=${lockArgs}`).catch(() => ({ ckb: 0 }))).ckb : 0;
+      if (onChain >= own.gw.channelCkb + 100) {
+        step('fund', true, `${Math.floor(onChain)} test CKB on your key`);
+        step('chan', false, 'Opening a channel with the PayDuo hub…');
+        await own.fiber.openChannel({ pubkey: own.gw.hubPubkey, funding_amount: ckbHex(own.gw.channelCkb), public: false }).catch((err) => step('chan', false, `Couldn\u2019t open yet: ${err.message || err}`));
+        return false;
+      }
+      const li = $('#ownSteps [data-s="fund"] [data-m]');
+      if (!li.dataset.asked) {
+        li.dataset.asked = '1';
+        li.innerHTML = `${onChain ? `${Math.floor(onChain)} CKB so far. ` : ''}<button type="button" class="btn btn-ghost btn-sm" id="ownFund">Get ${own.gw.starterCkb} free test CKB</button>`;
+        $('#ownFund').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+          const r = await api('POST', '/api/own/fund', { lockArgs });
+          li.textContent = `Sent ${r.ckb} test CKB to your own key. Waiting for the CKB testnet to confirm it…`;
+        }));
+      }
+      return false;
+    };
+    await refresh();
+    every(8000, () => refresh().catch(() => {}));
+  }
+
+  async function renderOwnPay() {
+    const box = $('#ownPay');
+    if (!box || box.dataset.done) return;
+    box.dataset.done = '1';
+    const orders = await api('GET', '/api/wallet/orders').catch(() => []);
+    const due = [];
+    for (const o of orders) {
+      if (o.viewerRole !== 'buyer') continue;
+      for (const st of o.stages || []) if (st.status === 'awaiting_payment') for (const l of st.locks || []) if (l.status === 'Open') due.push({ o, st, l });
+    }
+    box.innerHTML = `<h2 class="sec-h">Pay a deal from my own keys</h2>
+      ${due.length ? due.map((d, i) => `<div class="row-card"><div><b>${esc(d.o.title)}</b><span class="muted small">${esc(d.st.title)} · ${esc(d.l.amountCkb)} CKB${usd(1) ? ` (${usd(d.l.amountCkb)})` : ''}</span></div><button class="btn btn-volt btn-sm" data-pay="${i}">Pay and lock</button></div>`).join('')
+        : '<p class="muted">No deals are waiting for your payment. When a seller asks you to pay, it shows here.</p>'}
+      <details class="own-more"><summary>Pay any Fiber invoice</summary>
+        <form class="form" id="ownInv"><label class="field"><span>Invoice</span><input class="input" name="inv" placeholder="fibt…" required /></label><button class="btn btn-ghost" type="submit">Pay</button></form></details>`;
+    const pay = async (invoice) => {
+      const r = await own.fiber.sendPayment({ invoice });
+      for (let i = 0; i < 20; i++) {
+        const p = await own.fiber.getPayment({ payment_hash: r.payment_hash });
+        if (p.status === 'Success' || p.status === 'Inflight' && i > 6) return p;
+        if (p.status === 'Failed') throw new Error(p.failed_error || 'The payment failed.');
+        await new Promise((res) => setTimeout(res, 1000));
+      }
+      return r;
+    };
+    $$('[data-pay]', box).forEach((b) => b.addEventListener('click', () => busy(b, async () => {
+      const d = due[Number(b.dataset.pay)];
+      await pay(d.l.invoiceAddress);
+      toast('Paid from your own keys. The money is locked until you release it.');
+      setTimeout(() => go(`/o/${d.o.id}`), 1500);
+    })));
+    $('#ownInv').addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy(e.target.querySelector('button'), async () => { await pay(e.target.inv.value.trim()); toast('Paid.'); });
+    });
   }
 
   async function viewHome() {
@@ -1910,6 +2117,7 @@
         <label class="switch-row"><span class="sr-ico">${UI.icons.wallet}</span><span><b>Currency</b><span class="muted small">Prices and balances are shown in this. CKB still moves over Fiber.</span></span>
           <select class="cur-select boxed" id="curPick">${Object.entries(CURRENCIES).map(([c, n]) => `<option value="${c}" ${c === myCurrency() ? 'selected' : ''}>${c} \u00b7 ${n}</option>`).join('')}</select></label>
         <a class="switch-row" href="/pin" data-link><span class="sr-ico">${UI.icons.lock}</span><span><b>Transaction PIN</b><span class="muted small">${state.me.pinSet === false ? 'Not set yet. Set it to send money.' : 'Change the 4-digit PIN you pay with'}</span></span><span class="chev">›</span></a>
+        <a class="switch-row" href="/own"><span class="sr-ico">${UI.icons.wallet}</span><span><b>Keep my own keys</b><span class="muted small">Run your own Fiber wallet in this browser. PayDuo can’t move it.</span></span><span class="chev">›</span></a>
         <button class="btn btn-ghost btn-block logout" id="lo">${UI.icons.logout}Log out</button></section>` : ''}</div>`;
     $$('[data-verify]').forEach((btn) => btn.addEventListener('click', async () => {
       const p = rep.proofs[Number(btn.dataset.verify)];

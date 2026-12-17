@@ -69,13 +69,27 @@ docker run -d --name payduo --restart unless-stopped \
   --env-file "$SRV/.env" \
   -v "$SRV/data:/data" \
   -p 127.0.0.1:3000:3000 \
+  -p 127.0.0.1:8248:8248 \
+  -e PUBLIC_HOST="$DOMAIN" \
   payduo >/dev/null
 
 echo "==> 5/5 Secure https link"
 if [ -n "$DOMAIN" ]; then
   cat > /etc/caddy/Caddyfile <<EOF
 $DOMAIN {
-  reverse_proxy 127.0.0.1:3000
+  # Browser wallets ("Keep my own keys") reach the PayDuo hub Fiber node over secure websockets:
+  # fnn answers websocket upgrades on its P2P port, Caddy adds the TLS.
+  @fiberws {
+    path /
+    header Connection *Upgrade*
+    header Upgrade websocket
+  }
+  handle @fiberws {
+    reverse_proxy 127.0.0.1:8248
+  }
+  handle {
+    reverse_proxy 127.0.0.1:3000
+  }
 }
 EOF
 else

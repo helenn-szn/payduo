@@ -252,13 +252,13 @@ class WalletHost {
     return { lockArg, address: scriptToAddress(lockArg, this.opts.network === 'mainnet' ? 'ckb' : 'ckt') };
   }
 
-  sendStarterCkb(toAddress) {
+  sendStarterCkb(toAddress, amountCkb) {
     if (!this.opts.ckbCliPath) throw new Error('walletHost.ckbCliPath is not set in config.json.');
     // ckb-cli needs the key in a file: write it to memory-backed storage for a moment, then delete it.
     const dir = fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
     const tmp = path.join(dir, `pd-${crypto.randomBytes(8).toString('hex')}.key`);
     fs.writeFileSync(tmp, this.funderPriv() + '\n', { mode: 0o600 });
-    const args = ['--url', this.opts.ckbRpcUrl, 'wallet', 'transfer', '--privkey-path', tmp, '--to-address', toAddress, '--capacity', String(this.opts.starterCkb)];
+    const args = ['--url', this.opts.ckbRpcUrl, 'wallet', 'transfer', '--privkey-path', tmp, '--to-address', toAddress, '--capacity', String(amountCkb || this.opts.starterCkb)];
     return new Promise((resolve, reject) => {
       execFile(this.opts.ckbCliPath, args, { timeout: 120000, windowsHide: true, env: cleanEnv() }, (err, stdout, stderr) => {
         try { fs.unlinkSync(tmp); } catch { /* already gone */ }
@@ -316,6 +316,19 @@ class WalletHost {
       }
     }
     return out;
+  }
+
+  // For "Keep my own keys" wallets: where a browser Fiber node should connect.
+  async gateway(publicHost) {
+    if (!this.hub) throw new Error('There is no PayDuo hub on this server.');
+    const info = await this.hub.nodeInfo();
+    const { peerIdFromPubkey } = require('./ckb-keys');
+    const pubkey = info.pubkey || info.node_id;
+    return {
+      hubPubkey: pubkey,
+      hubWss: publicHost ? `/dns4/${publicHost}/tcp/443/wss/p2p/${peerIdFromPubkey(pubkey)}` : null,
+      autoAcceptMinCkb: info.open_channel_auto_accept_min_ckb_funding_amount ? Number(BigInt(info.open_channel_auto_accept_min_ckb_funding_amount)) / 1e8 : 100,
+    };
   }
 
   // Public, read-only evidence for judges: no names, no keys, no secrets.

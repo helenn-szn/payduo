@@ -1085,3 +1085,19 @@ body.landing-on #view { max-width: 1180px; padding: 0 24px 40px; }
 .ptable .wrap { word-break: break-all; }
 @media (max-width: 700px) { .proof-facts { grid-template-columns: 1fr 1fr; } .ptable { font-size: 13px; } .ptable th, .ptable td { padding: 10px 6px; } }
 .proof-page .land-auth { margin-left: auto; }
+
+/* Keep my own keys */
+.own-art { display: grid; place-items: center; margin: 8px 0 20px; }
+.own-bal { display: flex; flex-direction: column; gap: 4px; padding: 22px; margin: 8px 0 18px; }
+.own-bal b { font-family: var(--display); font-size: 36px; }
+.own-steps { list-style: none; padding: 0; margin: 0 0 24px; display: grid; gap: 10px; }
+.own-steps li { display: grid; grid-template-columns: 26px 1fr; gap: 12px; padding: 14px 16px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--line); }
+.own-steps li div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.own-steps .tick { width: 22px; height: 22px; border-radius: 6px; border: 2px solid var(--line); margin-top: 2px; }
+.own-steps li.ok .tick { background: var(--volt); border-color: var(--volt); box-shadow: inset 0 0 0 4px var(--volt), inset 0 0 0 20px var(--volt-ink); background: var(--volt) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3 3 7-7' fill='none' stroke='%230a1f12' stroke-width='2.4'/%3E%3C/svg%3E") center/14px no-repeat; box-shadow: none; }
+.own .wrap { word-break: break-all; }
+.own .row-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--line); margin-bottom: 10px; }
+.own .row-card div { display: flex; flex-direction: column; }
+.own-more { margin: 18px 0; color: var(--muted); }
+.own-more summary { cursor: pointer; }
+.own .center { text-align: center; }
