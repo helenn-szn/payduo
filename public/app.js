@@ -263,13 +263,13 @@
   function stageWords(order, st, role) {
     const goods = order.kind === 'goods';
     const W = {
-      pending: { buyer: 'Waiting for the seller.', seller: 'Ask for payment when you are ready.' },
-      awaiting_payment: { buyer: 'Pay to lock it. The seller only gets it after you receive.', seller: 'Waiting for the buyer to pay.' },
-      locked: { buyer: goods ? 'Waiting for the seller to ship.' : 'Waiting for the work.', seller: goods ? 'Money locked. Ship it.' : 'Money locked. Deliver the work.' },
-      shipped: { buyer: 'On its way. Release the payment when it arrives.', seller: 'Mark it delivered when it arrives.' },
-      delivered: { buyer: 'Check it, then release the payment.', seller: 'Delivered. You are paid when the buyer releases or time runs out.' },
-      submitted: { buyer: 'Review the work, then release the payment.', seller: 'Delivered. You are paid when the buyer releases or time runs out.' },
-      disputed: { buyer: 'A reviewer is deciding.', seller: 'The buyer reported a problem. Give your side.' },
+      pending: { buyer: 'Not started yet.', seller: 'Ask for payment when ready.' },
+      awaiting_payment: { buyer: 'Pay to lock it.', seller: 'Waiting for the buyer.' },
+      locked: { buyer: goods ? 'Waiting for the seller to ship.' : 'Waiting for the work.', seller: goods ? 'Money locked. Ship it.' : 'Money locked. Start work.' },
+      shipped: { buyer: 'On its way.', seller: 'Mark delivered when it arrives.' },
+      delivered: { buyer: 'Delivered. Check it.', seller: 'Delivered. Waiting for the buyer.' },
+      submitted: { buyer: 'Work delivered. Check it.', seller: 'Delivered. Waiting for the buyer.' },
+      disputed: { buyer: 'A reviewer is deciding.', seller: 'The buyer reported a problem.' },
       released: { buyer: 'Paid to the seller.', seller: 'Paid to you.' },
       refunded: { buyer: 'Returned to you.', seller: 'Returned to the buyer.' },
       split: { buyer: 'Split by the reviewer.', seller: 'Split by the reviewer.' },
@@ -1398,7 +1398,7 @@
         <label class="field" id="amt"><span>Amount</span><span class="amount-wrap amount-big"><input class="input input-amount" name="amount" value="${esc(qs.get('amount') || '')}" inputmode="decimal" placeholder="0" /><span class="unit">CKB</span></span><span class="hint" data-usd-for="amount">${qs.get('amount') && usd(1) ? `About ${usd(Number(qs.get('amount')))}` : ''}</span></label>
         <input type="hidden" name="note" value="" />
         <button class="btn btn-volt btn-block" type="submit">Send from wallet</button>
-        <button class="btn btn-ghost btn-block" type="button" id="bankpay">Pay by bank transfer instead</button>
+        <button class="btn btn-ghost btn-block" type="button" id="bankpay">Pay by bank</button>
       </form></div>`;
     const f = $('#f');
     let recipient = null;
@@ -2055,7 +2055,7 @@
       const buyerLink = o.buyerKey ? `${location.origin}/o/${o.id}?key=${encodeURIComponent(o.buyerKey)}` : null;
 
       const shareBlock = role === 'seller' && buyerLink && !['completed', 'closed', 'cancelled'].includes(o.status)
-        ? (o.buyerWalletId && !isNew ? '' : `<div class="share">${isNew ? `<p><b>Deal created.</b> ${o.buyerWalletId ? `${esc(o.buyerName)} will see it in their wallet, or send them the link.` : 'Send the link to your buyer.'}</p>` : ''}
+        ? (o.buyerWalletId && !isNew ? '' : `<div class="share">${isNew ? `<p><b>Deal created.</b> Send the link to your buyer.</p>` : ''}
             <div class="btn-row"><button class="btn btn-ghost btn-sm" data-copy>Copy buyer link</button>
             <a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Here's our PayDuo deal for "${o.title}". Your money stays locked until you receive it: ${buyerLink}`)}">WhatsApp</a></div></div>`)
         : '';
@@ -2066,29 +2066,29 @@
       const html = `<div class="narrow">${role === 'reviewer' ? back('/review', 'All disputes') : state.walletKey ? back('/deals', 'Deals') : ''}
           <div class="deal-head">
             <h1>${esc(o.title)}</h1>
-            <p class="muted">${role === 'seller' ? (o.buyerWalletId ? `To ${esc(o.buyerName)}` : 'No buyer yet: anyone with the link can pay') : role === 'buyer' ? `From ${esc(o.sellerName)}` : `${esc(o.sellerName)} to ${esc(o.buyerName)}`}</p>
+            <p class="muted">${role === 'seller' ? (o.buyerWalletId ? `To ${esc(o.buyerName)}` : 'No buyer yet') : role === 'buyer' ? `From ${esc(o.sellerName)}` : `${esc(o.sellerName)} to ${esc(o.buyerName)}`}</p>
             ${usd(o.priceCkb)
               ? `<p class="deal-price"><span class="num">${usd(o.priceCkb)}</span></p>
-                 <p class="muted"><span class="num">${fmt(o.priceCkb)}</span> CKB over Fiber${o.priceCurrency && o.priceAmount && o.priceCurrency !== myCurrency() ? ` \u00b7 ${o.proposedBy === 'buyer' ? 'Offered' : 'Seller\u2019s price'}: ${fmtMoney(o.priceAmount, o.priceCurrency)}` : ''}</p>`
+                 <p class="muted"><span class="num">${fmt(o.priceCkb)}</span> CKB${o.priceCurrency && o.priceAmount && o.priceCurrency !== myCurrency() ? ` \u00b7 ${o.proposedBy === 'buyer' ? 'Offered' : 'Seller\u2019s price'}: ${fmtMoney(o.priceAmount, o.priceCurrency)}` : ''}</p>`
               : `<p class="deal-price"><span class="num">${fmt(o.priceCkb)}</span> <span class="unit">CKB</span></p>`}
             <div class="split" role="img" aria-label="Payment progress: green is paid, striped is locked">${parts.map((p) => `<i class="${p.cls}" style="flex:${p.amt}"></i>`).join('')}</div>
           </div>
           ${termsCard(o, role)}
           ${o.status === 'proposed' ? (role === 'seller'
-            ? `<div class="act proposal"><p><b>${esc(o.buyerName)} wants to buy this from you.</b> Nobody pays anything until you accept. After you accept, they pay and the money is held until they receive it.</p>
+            ? `<div class="act proposal"><p><b>${esc(o.buyerName)} wants to buy this.</b> No one pays until you accept.</p>
                 <div class="btn-row"><button class="btn btn-volt" data-act="accept">Accept the deal</button><button class="btn btn-ghost" data-act="decline">Decline</button></div></div>`
-            : `<div class="act proposal"><p><b>Waiting for ${esc(o.sellerName)} to accept.</b> You'll be able to pay once they do. Nothing has been charged.</p></div>`) : ''}
+            : `<div class="act proposal"><p><b>Waiting for ${esc(o.sellerName)} to accept.</b> Nothing charged yet.</p></div>`) : ''}
           ${o.status === 'proposed' ? '' : shareBlock}
           <h2 class="sec-h pay-h">Payments</h2>
           <ol class="steps">
             ${o.deposit ? depositStep(o, role) : ''}
             ${o.stages.map((s) => stageStep(o, s, role)).join('')}
           </ol>
-          ${o.stages.some((st) => ['released', 'refunded', 'split', 'locked', 'shipped', 'delivered', 'submitted', 'disputed'].includes(st.status)) ? `<p class="proof-link"><a href="/proof?deal=${esc(o.id.slice(0, 6))}">${UI.icons.lock} See this deal's locks on the live proof page</a></p>` : ''}
-          <details class="more record" id="dealRecord"><summary>Deal record <span class="muted small">(tamper-evident)</span></summary>
+          ${o.stages.some((st) => ['released', 'refunded', 'split', 'locked', 'shipped', 'delivered', 'submitted', 'disputed'].includes(st.status)) ? `<p class="proof-link"><a href="/proof?deal=${esc(o.id.slice(0, 6))}">${UI.icons.lock} See it on the live proof</a></p>` : ''}
+          <details class="more record" id="dealRecord"><summary>Deal record</summary>
             <div class="record-body"><p class="muted small">Checking the record\u2026</p></div>
           </details>
-          <details class="more"><summary>Plain history</summary>
+          <details class="more"><summary>History</summary>
             <p class="muted small">${role === 'seller' || role === 'buyer' ? `<a href="/u/${encodeURIComponent((role === 'seller' ? o.buyerHandle : o.sellerHandle) || '')}" data-link class="link-btn">See ${esc(role === 'seller' ? o.buyerName : o.sellerName)}'s record</a>` : ''}</p>
             <ul class="history" style="margin-top:8px">
               ${o.history.slice().reverse().map((h) => `<li><span>${esc(h.note)}</span><time>${new Date(h.at).toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></li>`).join('')}
@@ -2215,12 +2215,12 @@
 
     const payBlock = (what, invoice, amt, label, stageIndex) => {
       if (state.walletKey) {
-        return `<div class="act">${what === 'deposit' ? '' : '<p class="step-msg">Locked until you receive it.</p>'}
+        return `<div class="act">
           <button class="btn btn-volt ${order.agreement && !order.agreement.buyerAgreedAt && !agreedHere ? 'is-off' : ''}" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${usd(amt) || fmt(amt) + ' CKB'}</span></button>
           <button class="btn btn-ghost ${order.agreement && !order.agreement.buyerAgreedAt && !agreedHere ? 'is-off' : ''}" data-act="paybank" data-amt="${amt}" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>Pay by bank transfer instead</button></div>`;
       }
       return `<div class="act"><button class="btn btn-volt" data-act="login">Log in to pay</button>
-        ${invoice ? `<button class="link-btn small" data-copytext="${esc(invoice)}">Or copy the payment request for another Fiber wallet</button>` : ''}</div>`;
+        ${invoice ? `<button class="link-btn small" data-copytext="${esc(invoice)}">Copy Fiber payment request</button>` : ''}</div>`;
     };
 
     const evidenceThumbs = (list) => {
@@ -2264,16 +2264,16 @@
       return `<form class="act form" data-form="${name}" data-i="${i}">${fields}
         <div class="btn-row"><button class="btn btn-volt" type="submit">${submit}</button><button class="btn btn-ghost" type="button" data-close>Not now</button></div></form>`;
     };
-    const filesField = (label, required) => `<label class="field"><span>${label}</span><input type="file" name="files" multiple accept="image/*,video/*,application/pdf" ${required ? 'required' : ''}/><small>Photos, videos or PDFs, up to 25 MB each.</small></label>`;
+    const filesField = (label, required) => `<label class="field"><span>${label}</span><input type="file" name="files" multiple accept="image/*,video/*,application/pdf" ${required ? 'required' : ''}/></label>`;
 
     const actionsFor = (o, st, r) => {
       const i = st.index;
       const goods = o.kind === 'goods';
       if (r === 'seller') {
         if (st.status === 'pending' && o.status === 'active' && prevDone(o, st)) return `<button class="btn btn-volt" data-act="request" data-i="${i}">Ask for this payment</button>`;
-        if (st.status === 'locked' && goods) return form('ship', i, 'Mark as shipped', `<label class="field"><span>Tracking number or proof of sending</span><input class="input" name="proof" required placeholder="GIG Logistics 12345" /></label>${filesField('Photo of the package or receipt (optional)')}`, 'Mark as shipped');
-        if (st.status === 'shipped') return form('delivered', i, 'Mark as delivered', `<label class="field"><span>Proof of delivery</span><input class="input" name="proof" required placeholder="Courier confirmation, signed slip…" /></label>${filesField('Photo (optional)')}`, 'Mark as delivered');
-        if (st.status === 'locked' && !goods) return form('submit', i, 'Deliver the work', `<label class="field"><span>Where's the work?</span><input class="input" name="proof" required placeholder="Link to the files, site or document" /></label>${filesField('Files or screenshots (optional)')}`, 'Deliver');
+        if (st.status === 'locked' && goods) return form('ship', i, 'Mark as shipped', `<label class="field"><span>Tracking number</span><input class="input" name="proof" required placeholder="e.g. GIG 12345" /></label>${filesField('Photo (optional)')}`, 'Mark as shipped');
+        if (st.status === 'shipped') return form('delivered', i, 'Mark as delivered', `<label class="field"><span>Proof of delivery</span><input class="input" name="proof" required placeholder="e.g. signed slip" /></label>${filesField('Photo (optional)')}`, 'Mark as delivered');
+        if (st.status === 'locked' && !goods) return form('submit', i, 'Deliver the work', `<label class="field"><span>Link to the work</span><input class="input" name="proof" required placeholder="https://" /></label>${filesField('Files (optional)')}`, 'Deliver');
         if (st.status === 'disputed' && st.dispute && !st.dispute.response) return form('respond', i, 'Answer the problem', `<label class="field"><span>Your side</span><textarea class="textarea" name="text" required></textarea></label>${filesField('Your evidence (optional)')}`, 'Send answer');
       }
       if (r === 'buyer') {
@@ -2282,8 +2282,8 @@
           return payBlock('stage', inv, st.amountCkb, 'Pay and lock', i);
         }
         if (['shipped', 'delivered', 'submitted'].includes(st.status)) {
-          const pform = form('problem', i, 'Report a problem', `<label class="field"><span>What's wrong?</span><textarea class="textarea" name="text" required placeholder="Wrong size, damaged, not as described…"></textarea></label>${filesField('Photos or video of the problem', true)}`, 'Report problem');
-          return `<div class="btn-row"><button class="btn btn-volt" data-act="approve" data-i="${i}">${goods ? 'I got it, release payment' : 'Approve and release payment'}</button></div>${pform}`;
+          const pform = form('problem', i, 'Report a problem', `<label class="field"><span>What's wrong?</span><textarea class="textarea" name="text" required placeholder="e.g. wrong size"></textarea></label>${filesField('Add photos', true)}`, 'Report');
+          return `<div class="btn-row"><button class="btn btn-volt" data-act="approve" data-i="${i}">Release payment</button></div>${pform}`;
         }
       }
       if (r === 'reviewer' && st.status === 'disputed') {
@@ -2497,16 +2497,12 @@
       <div class="page-head"><h1>${esc(name)}</h1><p class="muted">${esc(user ? user.handle : handle)}</p>
         ${s.trustedSeller ? `<span class="badge-trust">Trusted seller</span>` : ''}${b.flagged ? `<span class="chip bad">Many lost disputes as a buyer</span>` : ''}</div>
       <div class="stats rep-stats">
-        <div class="stat"><b>${s.completed}</b><span>Deals completed</span></div>
-        <div class="stat"><b>${usd(s.ckbReleased) || fmt(s.ckbReleased) + ' CKB'}</b><span>Paid out through locks</span></div>
-        <div class="stat"><b>${s.buyerConfirmed}</b><span>Confirmed by buyers</span></div>
-        <div class="stat"><b>${s.autoReleased}</b><span>Released after a quiet check window</span></div>
-        <div class="stat"><b>${s.refundedForNoDelivery}</b><span>Refunded: not delivered</span></div>
-        <div class="stat"><b>${s.disputes}</b><span>Disputes (${s.disputesWon} won · ${s.disputesLost} lost · ${s.splits} split)</span></div>
+        <div class="stat"><b>${s.completed}</b><span>Deals done</span></div>
+        <div class="stat"><b>${usd(s.ckbReleased) || fmt(s.ckbReleased) + ' CKB'}</b><span>Paid out</span></div>
         <div class="stat"><b>${s.repeatBuyers}</b><span>Repeat buyers</span></div>
-        <div class="stat"><b>${b.stagesPaid}</b><span>Payments made as a buyer</span></div>
+        <div class="stat"><b>${s.disputes}</b><span>Disputes${s.disputes ? ` (${s.disputesWon} won)` : ''}</span></div>
       </div>
-      <p class="muted small rep-note">Every number here is counted from deals on PayDuo, not from reviews. Each paid-out lock has a receipt below: tap <b>Check</b> and your phone confirms the secret matches the Fiber payment.${rep.proofs.length ? ' <button class="link-btn small" id="checkAll">Check all receipts</button>' : ''}</p>
+      <p class="muted small rep-note">Counted from real deals, not reviews.${rep.proofs.length ? ' <button class="link-btn small" id="checkAll">Check all receipts</button>' : ''}</p>
       <section class="section"><div class="section-head"><h2>Receipts</h2></div>
         ${rep.proofs.length ? `<ul class="list">${rep.proofs.slice(0, 20).map((p, i) => `<li class="row"><span class="row-icon in">✓</span>
           <span><span class="row-title">${esc(p.stage)}</span><span class="row-sub">${p.at ? ago(p.at) : ''}</span></span>

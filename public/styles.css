@@ -1352,3 +1352,13 @@ input, textarea, select, .input, .textarea { max-width: 100%; min-width: 0; }
 input[type=file] { width: 100%; font-size: 14px; }
 .btn { max-width: 100%; white-space: normal; text-align: center; }
 .step-msg, .step-body p { overflow-wrap: anywhere; }
+
+/* Phones: deal step actions use the full card width, centred */
+@media (max-width: 640px) {
+  .step-body { margin-left: -46px; text-align: center; }
+  .step-body .thumbs { justify-content: center; }
+  .step-body .form, .step-body .field { text-align: left; }
+  .step-body .btn-row > .btn { flex: 1 1 0; }
+}
+.step-body .form .btn-row > .btn { flex: 1 1 0; }
+.step-body .form .btn-row > .btn { margin: 0; min-height: 52px; }
