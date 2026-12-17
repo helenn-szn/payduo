@@ -853,59 +853,53 @@
     const seller = demo('seller');
     const buyer = demo('buyer');
 
-    view.innerHTML = `<div class="land l2">
+    view.innerHTML = `<div class="land l3">
       <header class="land-top">
         <a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 3 })}</span><span class="brand-word">PAYDUO</span></a>
-        <nav class="land-nav"><a href="#who">Who it's for</a><a href="#how">How it works</a><a href="/proof" data-link>Proof</a>${seller || buyer ? '<a href="#try">Try it</a>' : ''}</nav>
+        <nav class="land-nav"><a href="#who">Who it's for</a><a href="#how">How it works</a><a href="#faq">Questions</a><a href="/proof" data-link>Proof</a>${seller || buyer ? '<a href="#try">Try it</a>' : ''}</nav>
         <div class="land-auth"><a href="/login" data-link class="btn btn-ghost btn-sm">Log in</a><a href="/signup" data-link class="btn btn-volt btn-sm">Create account</a></div>
       </header>
 
-      <section class="hero">
-        <div class="hero-copy">
+      <section class="x-hero">
+        <div class="x-copy">
           <p class="hero-kicker">Payment protection for online deals</p>
-          <h1 class="hero-h"><span class="hl">We hold the money</span><span class="hl">until the deal is done.</span></h1>
-          <p class="hero-p">No more online vendor scams, card chargebacks or unpaid freelance work. The buyer pays into a lock on Fiber Network, and the seller gets it when the deal is done.</p>
+          <h1 class="x-h1">We hold the money <span>until the deal is done.</span></h1>
+          <p class="x-sub">The buyer pays into a lock. The seller sees it\u2019s real and delivers. The money is released when the buyer confirms, or refunded if the deal falls through.</p>
           <div class="hero-cta">
             <a href="/signup" data-link class="btn btn-volt">Open a free wallet</a>
             ${seller || buyer ? '<a href="#try" class="btn btn-ghost">Try a demo deal</a>' : '<a href="/proof" data-link class="btn btn-ghost">See the live proof</a>'}
           </div>
+          <ul class="x-trust">
+            <li>${UI.icons.check}Real payments on Fiber Network</li>
+            <li>${UI.icons.check}Refund if it never arrives</li>
+            <li>${UI.icons.check}No card chargebacks</li>
+          </ul>
         </div>
-        <div class="hero-stage" aria-label="Money moves from the buyer, is locked, then goes to the seller">
-          <figure class="pcard pcard-buyer">${photo('buyer', 700)}<figcaption><b>Ada</b><span>Buyer \u00b7 London</span></figcaption></figure>
-          <figure class="pcard pcard-seller">${photo('seller', 700)}<figcaption><b>Tolu</b><span>Seller \u00b7 Lagos</span></figcaption></figure>
-          <div class="flow" aria-hidden="true">
-            <div class="flow-track"><span class="coin"></span></div>
-            <div class="flow-lock">${UI.art.lockBig({ size: 3 })}</div>
-            <div class="flow-steps"><span class="fs fs1">Ada pays</span><span class="fs fs2">Money locked</span><span class="fs fs3">Tolu ships</span><span class="fs fs4">Released</span></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="uses" id="who" aria-label="Who PayDuo is for">
-        <article class="use-card"><span class="use-ic">${UI.icons.item}</span><h3>Buying from an online vendor</h3><p>Your money waits until the item arrives. If it never comes, you get it back.</p></article>
-        <article class="use-card"><span class="use-ic">${UI.icons.lock}</span><h3>Selling to visitors from abroad</h3><p>They pay into a lock, not a card. No chargeback after they fly home.</p></article>
-        <article class="use-card"><span class="use-ic">${UI.icons.service}</span><h3>Freelancing for clients</h3><p>The client locks your fee before you start. You\u2019re paid when you deliver.</p></article>
-      </section>
-
-      <a class="livebar" href="/proof" data-link aria-live="polite"><span class="dot"></span><span id="liveText">Checking the PayDuo Fiber hub\u2026</span><span class="lb-go">See the proof</span></a>
-
-      <section class="land-sec problem">
-        <h2>Someone always takes the risk</h2>
-        <div class="two">
-          <article class="story"><div class="story-img">${photo('phone')}</div><h3>The buyer pays first</h3>
-            <p>\u201cI sent the money for the bag. The Instagram page blocked me the next day.\u201d Pay-first is how most online deals in Nigeria work, and it\u2019s how most of the scams work too.</p></article>
-          <article class="story"><div class="story-img">${photo('parcel')}</div><h3>The seller ships first</h3>
-            <p>A visitor buys fabric in Lagos, flies home, then asks their bank to reverse the card payment. The seller loses the goods and the money, with no one to call.</p></article>
+        <div class="x-visual" aria-hidden="true">
+          <div class="x-phone x-back"><img src="/img/app-wallet.jpg" alt=""></div>
+          <div class="x-phone x-front"><img src="/img/app-deal.jpg" alt=""></div>
+          <div class="x-chip c1"><span class="i">${UI.icons.lock}</span><span><b>\u20a6199,390 locked</b><small>Held on Fiber until delivery</small></span></div>
+          <div class="x-chip c2"><span class="i ok">${UI.icons.check}</span><span><b>Released to Tolu</b><small>Paid in about a second</small></span></div>
+          <div class="x-chip c3"><span class="i">${UI.icons.back}</span><span><b>Not shipped in 4 days?</b><small>Refunded automatically</small></span></div>
         </div>
       </section>
 
-      <section class="land-sec" id="how">
-        <h2>How a PayDuo deal works</h2>
-        <ol class="steps4">
-          <li><span class="s4-n">1</span><h3>Agree</h3><p>The seller sets the item, price and rules. The buyer ticks \u201cI agree\u201d against a fingerprint of those exact terms.</p></li>
-          <li><span class="s4-n">2</span><h3>Lock</h3><p>The buyer pays into a Fiber hold invoice. The money leaves them, the seller can see it\u2019s real, and nobody can take it yet.</p></li>
-          <li><span class="s4-n">3</span><h3>Deliver</h3><p>The seller ships or hands over the work, with tracking or files. Every step is sealed into the deal record.</p></li>
-          <li><span class="s4-n">4</span><h3>Release or refund</h3><p>The buyer releases and the seller is paid in about a second. Missed deadline or a fair dispute? It goes back to the buyer.</p></li>
+      <section class="x-sec" id="who">
+        <div class="x-head"><h2>Made for deals with strangers</h2><p>Three everyday deals where someone usually loses money.</p></div>
+        <div class="x-uses">
+          <article class="x-use"><div class="x-use-img">${photo('buyer', 700)}</div><div class="x-use-body"><span class="x-tag">Buyers</span><h3>Buying from an online vendor</h3><p>Your money waits until the item arrives. If it never comes, you get it back.</p></div></article>
+          <article class="x-use"><div class="x-use-img">${photo('market', 700)}</div><div class="x-use-body"><span class="x-tag">Sellers</span><h3>Selling to visitors from abroad</h3><p>They pay into a lock, not a card. No chargeback after they fly home.</p></div></article>
+          <article class="x-use"><div class="x-use-img">${photo('phone', 700)}</div><div class="x-use-body"><span class="x-tag">Freelancers</span><h3>Working for clients you\u2019ve never met</h3><p>The client locks your fee before you start. You\u2019re paid when you deliver.</p></div></article>
+        </div>
+      </section>
+
+      <section class="x-sec" id="how">
+        <div class="x-head"><h2>How a deal works</h2><p>Four steps. Both sides see every one.</p></div>
+        <ol class="x-steps">
+          <li><span class="n">1</span><h3>Agree</h3><p>The seller sets the price and rules. The buyer agrees to those exact terms.</p><span class="x-ui">Terms ID 0x5059\u2026 \u2713</span></li>
+          <li><span class="n">2</span><h3>Lock</h3><p>The buyer pays. The money leaves them but nobody can take it yet.</p><span class="x-ui">Hold invoice \u00b7 held</span></li>
+          <li><span class="n">3</span><h3>Deliver</h3><p>The seller ships or hands over the work, with tracking or files.</p><span class="x-ui">Tracking GIG 48213</span></li>
+          <li><span class="n">4</span><h3>Release</h3><p>The buyer confirms and the seller is paid. Or it\u2019s refunded.</p><span class="x-ui ok">Paid in ~1 second</span></li>
         </ol>
       </section>
 
@@ -938,13 +932,30 @@
         <p class="ways-foot">Pay from your wallet, by account number, QR code or bank transfer. Prices show in your currency: naira, dollars, pounds, cedis and more.</p>
       </section>
 
-      <section class="land-sec checks">
-        <h2>Don\u2019t trust us. Check.</h2>
+
+      <section class="x-sec" id="proof">
+        <div class="x-head"><h2>Don\u2019t trust us. Check.</h2><p>Live numbers from our Fiber node, right now.</p></div>
+        <div class="x-stats">
+          <div><b id="st-w">\u2013</b><span>wallets</span></div>
+          <div><b id="st-r">\u2013</b><span>locks released</span></div>
+          <div><b id="st-f">\u2013</b><span>refunded</span></div>
+          <div><b id="st-m">\u2013</b><span>money rules passing</span></div>
+        </div>
         <div class="check-grid">
-          <a href="/proof" data-link class="chk"><b>Agreement fingerprint</b><span>The terms you agreed to, sealed. Change one word and the fingerprint changes.</span></a>
+          <a href="/proof" data-link class="chk"><b>Agreement fingerprint</b><span>The terms you agreed to, sealed. Change one word and it changes.</span></a>
           <a href="/proof" data-link class="chk"><b>Sealed deal record</b><span>Each step is chained to the one before. Edits can\u2019t hide.</span></a>
           <a href="/proof" data-link class="chk"><b>Channel balances</b><span>See the money leave the buyer, sit held, then land with the seller.</span></a>
-          <a href="/u/tolucouture" data-link class="chk"><b>Seller receipts</b><span>Reputation from settled Fiber payments. Your phone checks each receipt.</span></a>
+          <a href="/u/tolucouture" data-link class="chk"><b>Seller receipts</b><span>Reputation from settled payments, not reviews.</span></a>
+        </div>
+      </section>
+
+      <section class="x-sec" id="faq">
+        <div class="x-head"><h2>Questions</h2></div>
+        <div class="x-faq">
+          <details open><summary>Do I need to know anything about crypto?</summary><p>No. You see prices in naira or your own currency. The payment moves on Fiber Network behind the scenes.</p></details>
+          <details><summary>What if the seller never ships?</summary><p>If there\u2019s no tracking by the deadline, the money goes back to you automatically. Nobody has to approve it.</p></details>
+          <details><summary>What if something is wrong with the item?</summary><p>Report it with photos. The money stays locked until a reviewer decides: refund, pay the seller, or split.</p></details>
+          <details><summary>Is this real money?</summary><p>Not yet. It runs on the CKB testnet, so the money has no value. Bank transfer is simulated until we have a licensed partner.</p></details>
         </div>
       </section>
 
@@ -986,9 +997,11 @@
 
     // Live numbers from the hub (the same data the proof page shows).
     api('GET', '/api/proof', undefined, { wallet: false }).then((p) => {
+      const rules = (p.invariants || []).filter((r) => r.ok).length;
+      const set = (id, v) => { const x = $(id); if (x) x.textContent = v; };
+      set('#st-w', p.wallets ?? 0); set('#st-r', p.holds ? p.holds.released : 0); set('#st-f', p.holds ? p.holds.refunded : 0); set('#st-m', `${rules}/${(p.invariants || []).length}`);
       const el = $('#liveText');
       if (!el) return;
-      const rules = (p.invariants || []).filter((r) => r.ok).length;
       const bits = [
         p.hub ? `Fiber hub online (fnn ${esc(p.hub.version)})` : 'Fiber hub offline',
         `${p.wallets ?? 0} wallet${p.wallets === 1 ? '' : 's'}`,
