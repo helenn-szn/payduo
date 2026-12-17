@@ -512,7 +512,7 @@
         const r = await api('GET', '/api/signup/check?username=' + encodeURIComponent(v), undefined, { wallet: false }).catch(() => null);
         if (!r || r.username !== f.username.value) return;
         ok.username = r.valid && r.available;
-        show('username', ok.username ? `<span class="good">${UI.icons.check} @${esc(v)} is free</span>` : `<span class="bad-text">@${esc(v)} already has an account. Is it you? <a href="/login?u=${encodeURIComponent(v)}" data-link class="link-btn">Log in</a></span>`);
+        show('username', ok.username ? `<span class="good">${UI.icons.check} @${esc(v)} is free</span>` : `<span class="bad-text">@${esc(v)} is taken. Try another.</span>`);
         refresh();
       }, 350);
     });
