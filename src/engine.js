@@ -41,6 +41,32 @@ function slug(text) {
   );
 }
 
+// ---------- Deal agreement and tamper-evident history ----------
+// Stable JSON: keys sorted, so the same terms always give the same fingerprint.
+function stable(v) {
+  if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+  return JSON.stringify(v);
+}
+const sha256 = (text) => '0x' + crypto.createHash('sha256').update(text).digest('hex');
+const GENESIS = '0x' + '0'.repeat(64);
+function entryHash(prev, e) {
+  return sha256(prev + stable({ at: e.at, event: e.event, note: e.note, stage: e.stage, data: e.data || null }));
+}
+// Walk the history: every entry must point at the one before and hash correctly.
+function verifyChain(history) {
+  let prev = GENESIS;
+  let legacy = 0;
+  for (let i = 0; i < history.length; i++) {
+    const e = history[i];
+    if (!e.hash) { legacy++; continue; }
+    if (e.prev !== prev) return { ok: false, brokenAt: i, reason: 'An entry does not point at the one before it.' };
+    if (entryHash(e.prev, e) !== e.hash) return { ok: false, brokenAt: i, reason: 'An entry was changed after it was written.' };
+    prev = e.hash;
+  }
+  return { ok: true, entries: history.length, unchained: legacy, head: prev };
+}
+
 function newSecret() {
   const preimage = '0x' + crypto.randomBytes(32).toString('hex');
   const hash = '0x' + crypto.createHash('sha256').update(Buffer.from(preimage.slice(2), 'hex')).digest('hex');
@@ -87,8 +113,12 @@ class Engine {
     }
   }
 
-  log(order, event, note, stageIndex = null) {
+  log(order, event, note, stageIndex = null, data = null) {
     const entry = { at: now(), event, note: note || '', stage: stageIndex };
+    if (data) entry.data = data;
+    const last = [...order.history].reverse().find((h) => h.hash);
+    entry.prev = last ? last.hash : GENESIS;
+    entry.hash = entryHash(entry.prev, entry);
     order.history.push(entry);
     try {
       this.notify({ ...entry, orderId: order.id, title: order.title, status: order.status }, order);
@@ -238,9 +268,62 @@ class Engine {
 
     if (depositCkb > 0 && !byBuyer) await this.makeDeposit(order);
     const typeName = { deposit_balance: 'Deposit + locked balance', escrow: 'Full escrow', milestones: 'Milestones' }[type];
-    this.log(order, 'created', `${byBuyer ? 'Deal requested by the buyer' : 'Deal created'} (${typeName}): ${priceCkb} CKB` + (depositCkb ? `, deposit ${depositCkb} CKB` : ''));
+    this.sealAgreement(order, byBuyer ? 'buyer' : 'seller');
+    this.log(order, 'created', `${byBuyer ? 'Deal requested by the buyer' : 'Deal created'} (${typeName}): ${priceCkb} CKB` + (depositCkb ? `, deposit ${depositCkb} CKB` : ''), null, { agreement: order.agreement.hash, agreedBy: byBuyer ? 'buyer' : 'seller' });
     this.store.putOrder(order);
     return order;
+  }
+
+  // The terms both sides agree to. Its SHA-256 is the deal's fingerprint: change any term and it changes.
+  agreementTerms(order) {
+    const t = this.t();
+    const days = (sec) => Math.max(1, Math.round((sec || 0) / 86400));
+    return {
+      v: 1,
+      deal: order.id,
+      createdAt: order.createdAt,
+      network: this.config.network || 'testnet',
+      asset: 'CKB over Fiber',
+      seller: { name: order.sellerName, handle: order.sellerHandle },
+      buyer: order.buyerWalletId ? { name: order.buyerName, handle: order.buyerHandle } : 'whoever pays with this deal link',
+      item: { kind: order.kind, title: order.title, description: order.description },
+      price: { ckb: order.priceCkb, shownAs: order.priceCurrency ? { currency: order.priceCurrency, amount: order.priceAmount } : null },
+      plan: {
+        type: order.type,
+        depositCkb: order.plannedDepositCkb || 0,
+        depositRule: 'Paid straight to the seller and final.',
+        stages: order.stages.map((st) => ({ title: st.title, description: st.description, amountCkb: st.amountCkb, rule: 'Locked with a Fiber hold invoice; released only when the buyer accepts, the check window passes, or a reviewer decides.' })),
+        holdbackPercent: order.holdbackPercent || 0,
+      },
+      deadlines: {
+        sellerShipsOrDeliversWithinDays: order.kind === 'goods' ? days(t.shipDeadlineSeconds) : days(t.workDeadlineSeconds),
+        buyerChecksWithinDays: days(t.checkWindowSeconds),
+      },
+      acceptance: order.kind === 'goods' ? 'The buyer accepts by releasing after the item arrives as described. If delivery is proven and the buyer stays silent through the check window, it is released.' : 'The buyer accepts by approving the delivered work. If they stay silent through the review window, it is released.',
+      refunds: 'If the seller does not ship or deliver by the deadline, the locked money returns to the buyer automatically.',
+      disputes: 'The buyer may report a problem with evidence while money is locked. The money stays locked; a PayDuo reviewer decides: release to the seller, refund to the buyer' + (order.holdbackPercent ? ', or split (the kept-back part goes back to the buyer)' : '') + '. The decision, the reviewer and the Fiber call that moved the money are recorded in the deal history.',
+    };
+  }
+
+  // Files are fingerprinted when uploaded (order.files: url -> sha256). Links typed in are recorded as text.
+  evidenceHashes(order, list) {
+    return (list || []).map((u) => ({ file: String(u), sha256: (order.files || {})[String(u)] || null }));
+  }
+
+  sealAgreement(order, firstParty) {
+    const terms = this.agreementTerms(order);
+    order.agreement = { terms, hash: sha256(stable(terms)), sellerAgreedAt: null, buyerAgreedAt: null };
+    order.agreement[firstParty + 'AgreedAt'] = now();
+  }
+
+  // The buyer (or the seller, on a buyer-started deal) agrees to the exact fingerprint they were shown.
+  agreeTo(order, role, hash) {
+    if (!order.agreement) return;
+    if (hash && hash !== order.agreement.hash) throw httpError(409, 'The deal terms changed since you opened this page. Reload and check them again.');
+    const k = role + 'AgreedAt';
+    if (order.agreement[k]) return;
+    order.agreement[k] = now();
+    this.log(order, 'agreed', `The ${role} agreed to the deal terms.`, null, { agreement: order.agreement.hash, explicit: Boolean(hash) });
   }
 
   async makeDeposit(order) {
@@ -265,9 +348,10 @@ class Engine {
 
   // ---------- A deal the buyer asked for: the seller accepts or declines ----------
 
-  async accept(id) {
+  async accept(id, agreementHash) {
     return this.withOrder(id, async (order) => {
       if (order.status !== 'proposed') throw httpError(409, 'This deal is not waiting for you to accept.');
+      this.agreeTo(order, 'seller', agreementHash);
       if (order.plannedDepositCkb > 0) {
         await this.makeDeposit(order);
         order.status = 'awaiting_deposit';
@@ -288,9 +372,10 @@ class Engine {
 
   // ---------- Deposit (final, goes to the seller at once) ----------
 
-  async payDeposit(id, walletId) {
+  async payDeposit(id, walletId, agreementHash) {
     return this.withOrder(id, async (order) => {
       if (order.status !== 'awaiting_deposit') throw httpError(409, 'The deposit is not waiting to be paid.');
+      this.agreeTo(order, 'buyer', agreementHash);
       await this.payer(order, walletId).sendPayment(order.deposit.invoiceAddress);
       this.log(order, 'deposit_sent', 'Buyer sent the deposit');
       await this.refreshDeposit(order, 15);
@@ -306,7 +391,8 @@ class Engine {
       if (inv.status === 'Paid') {
         order.deposit.paidAt = now();
         order.status = 'active';
-        this.log(order, 'deposit_paid', 'Deposit received by the seller. It is final. Work can start.');
+        this.agreeTo(order, 'buyer', null);
+        this.log(order, 'deposit_paid', 'Deposit received by the seller. It is final. Work can start.', null, { fiber: [{ call: 'send_payment', invoice: 'plain', paymentHash: order.deposit.paymentHash, amountCkb: order.deposit.amountCkb, status: 'Paid' }] });
         return;
       }
       if (inv.status === 'Expired') {
@@ -367,10 +453,11 @@ class Engine {
     });
   }
 
-  async payStage(id, i, walletId) {
+  async payStage(id, i, walletId, agreementHash) {
     return this.withOrder(id, async (order) => {
       const st = this.stage(order, i);
       if (st.status !== 'awaiting_payment') throw httpError(409, 'This stage is not waiting to be paid.');
+      this.agreeTo(order, 'buyer', agreementHash);
       const wallet = this.payer(order, walletId);
       for (const lock of st.locks) {
         if (lock.status === 'Open') await wallet.sendPayment(lock.invoiceAddress);
@@ -398,11 +485,13 @@ class Engine {
         st.actBy = st.lockExpiresAt - t.safetyMarginSeconds * 1000;
         const window = order.kind === 'goods' ? t.shipDeadlineSeconds : t.workDeadlineSeconds;
         st.deliverBy = Math.min(now() + window * 1000, st.actBy);
+        this.agreeTo(order, 'buyer', null);
         this.log(
           order,
           'stage_locked',
           `Payment for "${st.title}" is locked. The seller can see it is real and can ${order.kind === 'goods' ? 'ship' : 'start work'} safely.`,
-          st.index
+          st.index,
+          { fiber: st.locks.map((l) => ({ call: 'send_payment', invoice: 'hold', paymentHash: l.paymentHash, amountCkb: l.amountCkb, status: 'Received' })), deliverBy: st.deliverBy }
         );
         return;
       }
@@ -428,26 +517,26 @@ class Engine {
 
   // ---------- Seller delivers ----------
 
-  async ship(id, i, { proof }) {
+  async ship(id, i, { proof, evidence }) {
     return this.withOrder(id, async (order) => {
       if (order.kind !== 'goods') throw httpError(409, 'Use "submit" for services.');
       const st = this.stage(order, i);
       if (st.status !== 'locked') throw httpError(409, 'Ship only after the payment is locked.');
       if (!String(proof || '').trim()) throw httpError(400, 'Add a tracking number or shipping proof.');
-      st.shipping = { proof: String(proof).trim(), at: now() };
+      st.shipping = { proof: String(proof).trim(), evidence: cleanEvidence(evidence), at: now() };
       st.status = 'shipped';
-      this.log(order, 'shipped', `Shipped. Proof: ${st.shipping.proof}`, st.index);
+      this.log(order, 'shipped', `Seller says it was sent. Proof: ${st.shipping.proof}`, st.index, { kind: 'submitted', proof: st.shipping.proof, evidence: this.evidenceHashes(order, st.shipping.evidence) });
     });
   }
 
-  async markDelivered(id, i, { proof }) {
+  async markDelivered(id, i, { proof, evidence }) {
     return this.withOrder(id, async (order) => {
       const st = this.stage(order, i);
       if (st.status !== 'shipped') throw httpError(409, 'The item has not been shipped.');
-      st.delivery = { proof: String(proof || 'Tracking shows delivered').trim(), at: now() };
+      st.delivery = { proof: String(proof || 'Tracking shows delivered').trim(), evidence: cleanEvidence(evidence), at: now() };
       st.releaseAt = Math.min(now() + this.t().checkWindowSeconds * 1000, st.actBy);
       st.status = 'delivered';
-      this.log(order, 'delivered', 'Delivered. The buyer has a checking window; silence releases the payment.', st.index);
+      this.log(order, 'delivered', 'Delivery reported. The buyer has a checking window; silence releases the payment.', st.index, { kind: 'delivered', proof: st.delivery.proof, evidence: this.evidenceHashes(order, st.delivery.evidence), releaseAt: st.releaseAt });
     });
   }
 
@@ -460,7 +549,7 @@ class Engine {
       st.submission = { proof: String(proof).trim(), evidence: cleanEvidence(evidence), at: now() };
       st.releaseAt = Math.min(now() + this.t().checkWindowSeconds * 1000, st.actBy);
       st.status = 'submitted';
-      this.log(order, 'submitted', `Work delivered for "${st.title}". The buyer has a review window; silence releases the payment.`, st.index);
+      this.log(order, 'submitted', `Work delivered for "${st.title}". The buyer has a review window; silence releases the payment.`, st.index, { kind: 'submitted', proof: st.submission.proof, evidence: this.evidenceHashes(order, st.submission.evidence), releaseAt: st.releaseAt });
     });
   }
 
@@ -493,7 +582,7 @@ class Engine {
         note: null,
       };
       st.status = 'disputed';
-      this.log(order, 'dispute_opened', `Buyer reported a problem with "${st.title}": ${st.dispute.reason}`, st.index);
+      this.log(order, 'dispute_opened', `Buyer reported a problem with "${st.title}": ${st.dispute.reason}`, st.index, { reason: st.dispute.reason, evidence: this.evidenceHashes(order, ev) });
     });
   }
 
@@ -504,11 +593,11 @@ class Engine {
       if (!String(response || '').trim()) throw httpError(400, 'Write your answer.');
       st.dispute.sellerResponse = String(response).trim();
       st.dispute.sellerEvidence = cleanEvidence(evidence);
-      this.log(order, 'seller_responded', 'Seller answered the dispute', st.index);
+      this.log(order, 'seller_responded', 'Seller answered the dispute', st.index, { response: st.dispute.sellerResponse, evidence: this.evidenceHashes(order, st.dispute.sellerEvidence) });
     });
   }
 
-  async resolve(id, i, { outcome, note }) {
+  async resolve(id, i, { outcome, note }, reviewer = null) {
     return this.withOrder(id, async (order) => {
       const st = this.stage(order, i);
       if (st.status !== 'disputed') throw httpError(409, 'There is no open dispute.');
@@ -517,6 +606,12 @@ class Engine {
       st.dispute.resolvedAt = now();
       st.dispute.outcome = outcome;
       st.dispute.note = String(note || '').trim();
+      st.dispute.reviewer = reviewer;
+      this.log(order, 'decision', `Reviewer ${reviewer || ''} decided: ${outcome === 'seller' ? 'release to the seller' : outcome === 'buyer' ? 'refund the buyer' : 'split'}.${st.dispute.note ? ' Reason: ' + st.dispute.note : ''}`.replace('  ', ' '), st.index, {
+        reviewer, outcome, reason: st.dispute.note || null,
+        evidenceConsidered: this.evidenceHashes(order, [...(st.dispute.buyerEvidence || []), ...(st.dispute.sellerEvidence || []), ...((st.shipping || {}).evidence || []), ...((st.delivery || {}).evidence || []), ...((st.submission || {}).evidence || [])]),
+        agreement: order.agreement ? order.agreement.hash : null,
+      });
       if (outcome === 'seller') await this.release(order, st, 'Reviewer decided for the seller');
       else if (outcome === 'buyer') await this.refund(order, st, 'Reviewer decided for the buyer');
       else await this.split(order, st, 'Reviewer decided on a split');
@@ -592,7 +687,7 @@ class Engine {
     delete st.pending;
     st.status = 'released';
     st.closedAt = now();
-    this.log(order, 'released', `${why}. ${st.amountCkb} CKB released to the seller. Final: it cannot be reversed.`, st.index);
+    this.log(order, 'released', `${why}. ${st.amountCkb} CKB released to the seller. Final: it cannot be reversed.`, st.index, { kind: 'accepted', fiber: st.locks.map((l) => ({ call: 'settle_invoice', paymentHash: l.paymentHash, preimage: l.preimage, amountCkb: l.amountCkb, ms: l.settleMs })) });
   }
 
   async refund(order, st, why) {
@@ -601,7 +696,7 @@ class Engine {
     delete st.pending;
     st.status = 'refunded';
     st.closedAt = now();
-    this.log(order, 'refunded', `${why}. ${st.amountCkb} CKB returned to the buyer.`, st.index);
+    this.log(order, 'refunded', `${why}. ${st.amountCkb} CKB returned to the buyer.`, st.index, { fiber: st.locks.map((l) => ({ call: 'cancel_invoice', paymentHash: l.paymentHash, amountCkb: l.amountCkb, ms: l.cancelMs })) });
   }
 
   async split(order, st, why) {
@@ -613,7 +708,7 @@ class Engine {
     delete st.pending;
     st.status = 'split';
     st.closedAt = now();
-    this.log(order, 'split', `${why}. ${main.amountCkb} CKB to the seller, ${hold.amountCkb} CKB back to the buyer.`, st.index);
+    this.log(order, 'split', `${why}. ${main.amountCkb} CKB to the seller, ${hold.amountCkb} CKB back to the buyer.`, st.index, { fiber: [{ call: 'settle_invoice', paymentHash: main.paymentHash, preimage: main.preimage, amountCkb: main.amountCkb }, { call: 'cancel_invoice', paymentHash: hold.paymentHash, amountCkb: hold.amountCkb }] });
   }
 
   // ---------- Timers: checked every few seconds ----------
@@ -788,4 +883,4 @@ function checkInvariants(orders) {
   });
 }
 
-module.exports = { Engine, publicView, roleFor, httpError, slug, STAGE_FINAL, checkInvariants };
+module.exports = { Engine, publicView, roleFor, httpError, slug, STAGE_FINAL, checkInvariants, verifyChain, stable, sha256 };

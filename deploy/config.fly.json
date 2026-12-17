@@ -9,7 +9,8 @@
       "handle": "@tolucouture",
       "rpcUrl": "http://127.0.0.1:8227",
       "p2pPort": 8228,
-      "pin": "1111", "password": "tolu1111"
+      "pin": "1111",
+      "password": "tolu1111"
     }
   ],
   "bankDesk": {
@@ -90,5 +91,12 @@
   "testCkb": {
     "amountCkb": 1000
   },
-  "showDemoLogins": true
+  "showDemoLogins": true,
+  "demoAccounts": [
+    {
+      "handle": "@adalondon",
+      "password": "ada22222demo",
+      "pin": "2580"
+    }
+  ]
 }

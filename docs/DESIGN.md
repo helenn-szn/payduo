@@ -98,7 +98,7 @@ The browser node pays a seller's hold invoice like any other Fiber node. The eng
 
 ## 7. What the tests cover
 
-`npm run selftest` runs 41 checks against mock Fiber nodes that follow the hold-invoice rules (`scripts/mock-fiber.js`). They cover:
+`npm run selftest` runs 43 checks against mock Fiber nodes that follow the hold-invoice rules (`scripts/mock-fiber.js`). They cover:
 
 - **Money flow:** the deposit is final; the balance leaves the buyer but doesn't reach the seller until release; full escrow; milestones paid stage by stage.
 - **Timers:** auto-release after proven delivery; auto-refund when the seller never ships; acting before a lock expires; unpaid requests and deposits expiring.
@@ -106,3 +106,45 @@ The browser node pays a seller's hold invoice like any other Fiber node. The eng
 - **Permissions:** wrong keys, the wrong side acting, cancelling while money is locked.
 - **Wallets:** login, PIN, sign-up, send, receive, bank in and out (simulated), on-chain withdraw.
 - **Integrity:** the invariants above hold across every test deal, and settle/cancel retries are safe after lost replies.
+- **Agreement and record:** paying against a changed fingerprint is refused; the record is sealed; a released entry's secret matches its payment hash; editing one word is detected.
+
+## 8. Deal agreement and tamper-evident record
+
+**The agreement.** When a deal is created, the engine writes its terms as one JSON object and stores its SHA-256 as the deal's **agreement fingerprint**. The terms include:
+
+- the parties;
+- the item and description;
+- the price in CKB and the currency it was shown in;
+- the payment plan (deposit and stages, with what happens to each);
+- the holdback;
+- the shipping and checking deadlines;
+- the acceptance, refund and dispute rules.
+
+The keys are sorted, so the same terms always give the same fingerprint.
+
+- The side that creates the deal agrees by creating it.
+- The other side must tick **"I agree to these terms"**, and the app sends the fingerprint it showed them. If the stored terms no longer match that fingerprint, payment is refused (HTTP 409), so a buyer can't be charged against terms they didn't see.
+- A buyer who pays from outside the app (for example, their own Fiber node) is recorded as having agreed by paying (`explicit: false`).
+
+**The record.** Every history entry is sealed to the one before it:
+
+```
+entry.hash = sha256(prev + stableJSON({ at, event, note, stage, data }))      first prev = 0x00…00
+```
+
+Changing, removing or reordering any entry breaks every seal after it. `GET /api/orders/:id/audit` returns the agreement, the full record and the result of re-checking both, and the deal page shows it under **Deal record**. Entries carry structured `data`:
+
+| Entry | What it records |
+| --- | --- |
+| created / agreed | the agreement fingerprint, who agreed, and whether they ticked the box |
+| deposit_paid, stage_locked | the Fiber `send_payment`: payment hash, amount, invoice type |
+| shipped / submitted | **Submitted**: the seller's proof plus a SHA-256 of each uploaded file. It shows something was sent, not that it arrived or is right |
+| delivered | **Delivered**: delivery proof and its file fingerprints; the check window starts |
+| released | **Accepted**: the `settle_invoice` call, payment hash, the revealed secret (anyone can check sha256(secret) = payment hash) and the time it took |
+| dispute_opened / seller_responded | the reason, each side's answer, and the fingerprints of their evidence |
+| decision | the reviewer's name, the outcome, the reason, every piece of evidence considered, and the agreement fingerprint the decision was made under |
+| refunded / split | the `cancel_invoice` / `settle_invoice` calls that carried out the decision |
+
+Uploaded evidence is fingerprinted with SHA-256 on upload, so a file can't be swapped later without the record showing it.
+
+**What this does and doesn't prove.** The record shows what was agreed, what each side submitted, who decided, and which Fiber call moved the money. Anyone holding the deal link can re-check it. It doesn't prove the quality of a delivery: a file fingerprint shows a file existed, not that it was good. And because PayDuo writes the record, a full rewrite of every entry by PayDuo itself would still verify. The next step is to publish each record's latest seal on CKB, so that even PayDuo can't rewrite it.

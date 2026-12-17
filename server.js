@@ -20,7 +20,7 @@ const { makeAudit } = require('./src/audit');
 const { Rates } = require('./src/rates');
 const { WalletRegistry, WalletService, publicWallet, myWallet } = require('./src/wallets');
 const { WalletHost } = require('./src/wallet-host');
-const { Engine, publicView, checkInvariants, roleFor, httpError } = require('./src/engine');
+const { Engine, publicView, checkInvariants, verifyChain, stable, sha256, roleFor, httpError } = require('./src/engine');
 
 function loadConfig() {
   const file =
@@ -221,7 +221,25 @@ function createApp(config) {
         accountNo: sw && sw.accountNo ? sw.accountNo : null,
         completed: sold.filter((x) => x.status === 'completed').length,
         disputes: sold.filter((x) => x.stages.some((st) => st.dispute)).length,
+        settledCkb: Math.round(sold.reduce((n, x) => n + (x.deposit && x.deposit.status === 'Paid' ? x.deposit.amountCkb : 0) + x.stages.reduce((m, st) => m + (st.locks || []).filter((l) => l.status === 'Paid').reduce((k, l) => k + l.amountCkb, 0), 0), 0) * 100) / 100,
+        buyerConfirmed: sold.reduce((n, x) => n + (x.history || []).filter((h) => h.event === 'released' && /^Buyer (confirmed|approved)/.test(h.note)).length, 0),
+        refunds: sold.reduce((n, x) => n + x.stages.filter((st) => st.status === 'refunded').length, 0),
+        repeatBuyers: (() => { const c = {}; sold.forEach((x) => { if (x.buyerWalletId) c[x.buyerWalletId] = (c[x.buyerWalletId] || 0) + 1; }); return Object.values(c).filter((n) => n > 1).length; })(),
       },
+    };
+  }));
+
+  // The deal's agreement and its tamper-evident history, for anyone in the deal (or a reviewer) to check.
+  app.get('/api/orders/:id/audit', route(async (req) => {
+    const { order, role } = load(req);
+    const chain = verifyChain(order.history || []);
+    const a = order.agreement || null;
+    return {
+      role,
+      agreement: a && { hash: a.hash, recomputed: sha256(stable(a.terms)), matches: sha256(stable(a.terms)) === a.hash, terms: a.terms, sellerAgreedAt: a.sellerAgreedAt, buyerAgreedAt: a.buyerAgreedAt },
+      chain,
+      history: (order.history || []).map((h) => ({ ...h, data: h.data && role !== 'seller' && role !== 'buyer' && role !== 'reviewer' ? undefined : h.data })),
+      howToCheck: 'agreement.hash = sha256 of the terms written as JSON with keys sorted. Each history entry: hash = sha256(prev + JSON({at,event,note,stage,data}) with keys sorted); the first prev is 0x00…00. A settle_invoice entry carries the preimage: sha256(preimage) must equal its payment hash.',
     };
   }));
 
@@ -235,7 +253,11 @@ function createApp(config) {
 
   // Demo logins shown on the login screen (only if showDemoLogins is on in config).
   app.get('/api/demo-accounts', route(async () =>
-    config.showDemoLogins === false ? [] : registry.list().filter((w) => w.password).map((w) => ({ username: w.handle, name: w.name, password: w.password, pin: w.pin }))
+    config.showDemoLogins === false ? [] : [
+      ...registry.list().filter((w) => w.password).map((w) => ({ username: w.handle, name: w.name, password: w.password, pin: w.pin })),
+      // Signed-up wallets kept as public demo accounts (their real password is only stored hashed; this one is shared on purpose).
+      ...(config.demoAccounts || []).map((d) => { const w = registry.find(d.handle); return w ? { username: w.handle, name: w.name, password: d.password, pin: d.pin } : null; }).filter(Boolean),
+    ]
   ));
 
   // A seller's own orders (the seller token is returned when they create their first order).
@@ -264,7 +286,7 @@ function createApp(config) {
   // The buyer pays from their PayDuo wallet (the logged-in one, or the one linked to the order).
   const payDeposit = act(['buyer'], (req) => {
     needPin(req, payerOf(req, store.getOrder(req.params.id)));
-    return engine.payDeposit(req.params.id, (optionalWallet(req) || {}).id);
+    return engine.payDeposit(req.params.id, (optionalWallet(req) || {}).id, (req.body || {}).agreementHash);
   });
   app.post('/api/orders/:id/deposit/pay', payDeposit);
   app.post('/api/orders/:id/deposit/pay-demo', payDeposit); // old name
@@ -273,7 +295,7 @@ function createApp(config) {
   app.post('/api/orders/:id/stages/:i/request', act(['seller'], (req) => engine.requestStage(req.params.id, req.params.i)));
   const payStage = act(['buyer'], (req) => {
     needPin(req, payerOf(req, store.getOrder(req.params.id)));
-    return engine.payStage(req.params.id, req.params.i, (optionalWallet(req) || {}).id);
+    return engine.payStage(req.params.id, req.params.i, (optionalWallet(req) || {}).id, (req.body || {}).agreementHash);
   });
   app.post('/api/orders/:id/stages/:i/pay', payStage);
   app.post('/api/orders/:id/stages/:i/pay-demo', payStage); // old name
@@ -291,7 +313,8 @@ function createApp(config) {
     const who = reviewers.fromKey(keyOf(req));
     reviewers.checkPin(who, pinOf(req)); // deciding a dispute moves money: the reviewer's own PIN
     audit('dispute_decided', { reviewer: who, order: req.params.id, stage: Number(req.params.i), outcome: (req.body || {}).outcome, ip: req.ip });
-    return engine.resolve(req.params.id, req.params.i, req.body || {});
+    const rname = (reviewers.all()[who] || {}).name || who;
+    return engine.resolve(req.params.id, req.params.i, req.body || {}, rname);
   }));
   app.post('/api/reviewer/login', limit('rlogin', 20, 15 * 60 * 1000), route(async (req) => {
     try {
@@ -307,7 +330,7 @@ function createApp(config) {
 
   // ----- A deal the buyer asked for -----
   app.post('/api/orders/:id/accept', act(['seller'], async (req) => {
-    let o = await engine.accept(req.params.id);
+    let o = await engine.accept(req.params.id, (req.body || {}).agreementHash);
     if (o.status === 'active' && o.stages[0] && o.stages[0].status === 'pending') o = await engine.requestStage(o.id, 0); // payable at once
     return o;
   }));
@@ -364,12 +387,15 @@ function createApp(config) {
     if (!/^0x[0-9a-f]{40}$/i.test(args)) throw httpError(400, 'That is not a CKB key.');
     store.data.own = store.data.own || {};
     const user = store.data.own[w.id] = store.data.own[w.id] || {};
-    if (user.ownFundedAt) throw httpError(409, 'Your own wallet already got its starter test CKB.');
+    user.fundedKeys = user.fundedKeys || (user.ownLockArgs ? [user.ownLockArgs] : []);
+    if (user.fundedKeys.includes(args)) throw httpError(409, 'This key already got its starter test CKB.');
+    if (user.fundedKeys.length >= 3) throw httpError(429, 'Each PayDuo account can fund 3 own-key wallets on the testnet.');
     const { scriptToAddress } = require('./src/ckb-address');
     const address = scriptToAddress(args, 'ckt');
     const out = await host.sendStarterCkb(address, OWN.starterCkb);
     user.ownFundedAt = Date.now();
     user.ownLockArgs = args;
+    user.fundedKeys.push(args);
     store.save();
     audit('own_wallet_funded', { wallet: w.id, ip: req.ip });
     return { address, ckb: OWN.starterCkb, tx: (String(out).match(/0x[0-9a-f]{64}/i) || [null])[0] };
@@ -478,7 +504,10 @@ function createApp(config) {
     fs.mkdirSync(dir, { recursive: true });
     const name = `${Date.now()}-${role}-${crypto.randomBytes(8).toString('hex')}${ext}`;
     fs.writeFileSync(path.join(dir, name), bytes);
-    return { url: `/uploads/${order.id}/${name}`, type: m[1], bytes: bytes.length, uploadedBy: role };
+    const url = `/uploads/${order.id}/${name}`;
+    const digest = '0x' + crypto.createHash('sha256').update(bytes).digest('hex');
+    await engine.withOrder(order.id, (o) => { o.files = o.files || {}; o.files[url] = digest; });
+    return { url, type: m[1], bytes: bytes.length, uploadedBy: role, sha256: digest };
   }));
 
   // Every other page is the app itself (it reads the address and shows the right screen).

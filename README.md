@@ -16,7 +16,7 @@ A wallet app where the money for a deal waits in the middle, locked on Fiber Net
 2. Window 1: **Try as Tolu, the seller.** Tap **New deal → Just trying PayDuo? Use a ready-made sample deal → Create payment link**. (Or make your own: item, price in your currency, and how the buyer pays.) Copy the payment link.
 3. Window 2: **Try as Ada, the buyer.** Paste the link, tap **Pay and lock**, enter the demo PIN shown on the landing page.
 4. Both windows now show **Money locked**. Tolu's balance shows it as locked (pixel hatching), not spendable.
-5. Tolu taps **Mark as shipped**. Ada taps **Check and release** → PIN. Tolu's balance jumps within seconds.
+5. Tolu taps **Mark as shipped**. Ada ticks **I agree to these terms** (already done before paying), then **Check and release** → PIN. Tolu's balance jumps within seconds. Open **Deal record** at the bottom: every step is sealed, and the release entry shows the `settle_invoice` call and the secret that matches the payment hash.
 6. On the deal page tap **See this deal's locks on the live proof page**: your deal is highlighted, with each Fiber call (`new_invoice` → `send_payment` → `settle_invoice`), its timing, and the money rules checked live.
 
 Try **Report a problem** instead of releasing to see the money stay locked while a reviewer decides.
@@ -48,6 +48,16 @@ The difference is **deals**. Either side can start one:
 | **Deposit, then the rest** | Part goes to the seller now so work can start; the rest is locked until delivery | Tailoring, furniture, cakes |
 | **Lock it all** | The full price is locked until the buyer confirms | Online orders, deliveries |
 | **Pay in stages** | Milestones, each locked and released on its own | Freelance and building work |
+
+Every deal is a **verifiable agreement**. Its terms (item, price, payment plan, deadlines, refund and dispute rules) get a SHA-256 fingerprint. The buyer ticks "I agree" against that fingerprint before paying, and every later step is sealed into a tamper-evident deal record:
+
+- what was **submitted** (file fingerprints);
+- what was **delivered**;
+- what was **accepted**;
+- who decided a dispute, and on what evidence;
+- the exact Fiber call that moved the money.
+
+Anyone with the deal link can re-check it. See [docs/DESIGN.md §8](docs/DESIGN.md).
 
 Rules every deal follows:
 
@@ -140,4 +150,4 @@ AI tools (Claude) were used for coding help, design and documentation, as the ha
 
 ## Run it yourself
 
-See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 41 checks, including the live money rules and safe retries (summary in [docs/DESIGN.md §7](docs/DESIGN.md)).
+See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 43 checks, including the live money rules and safe retries (summary in [docs/DESIGN.md §7](docs/DESIGN.md)).

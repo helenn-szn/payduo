@@ -911,7 +911,7 @@
             ${seller ? `<button class="btn btn-volt" data-demo="${esc(seller.username)}" data-p="${esc(seller.password)}">Try as Tolu, the seller</button>` : ''}
             ${buyer ? `<button class="btn btn-ghost" data-demo="${esc(buyer.username)}" data-p="${esc(buyer.password)}">Try as Ada, the buyer</button>` : ''}
           </div>
-          <p class="muted small">Demo PIN for payments: ${esc((seller || buyer).pin)}</p>
+          <p class="muted small">Demo PINs for payments: ${[seller && `Tolu ${esc(seller.pin)}`, buyer && `Ada ${esc(buyer.pin)}`].filter(Boolean).join(' \u00b7 ')}</p>
         </div>
       </section>` : ''}
 
@@ -1116,7 +1116,7 @@
         <button class="btn btn-volt btn-block" type="submit">${box ? 'Unlock my wallet' : 'Create my own wallet'}</button>
         <p class="muted small" id="ownSay" aria-live="polite"></p>
       </form>
-      ${box ? `<p class="muted small center"><button type="button" class="link-btn" id="ownBackup">Download backup file</button></p>` : ''}
+      ${box ? `<p class="muted small center"><button type="button" class="link-btn" id="ownBackup">Download backup file</button> \u00b7 <button type="button" class="link-btn" id="ownReset">Forgot the password? Start a new wallet</button></p>` : ''}
     </div>`;
     const say = (t) => { $('#ownSay').textContent = t; };
     const form = $('#ownForm');
@@ -1138,6 +1138,12 @@
     });
     const b = $('#ownBackup');
     if (b) b.addEventListener('click', () => downloadBackup(box));
+    const rs = $('#ownReset');
+    if (rs) rs.addEventListener('click', () => {
+      if (!confirm('Start a new wallet on this device? The old one can only be opened again with its backup file and password. Any money in it stays there.')) return;
+      store.set(ownKeyName(), null);
+      viewOwn();
+    });
   }
 
   function downloadBackup(sealed) {
@@ -1911,6 +1917,7 @@
 
     let order = null;
     let openForm = null; // which action form is open, so redraws keep it
+    let agreedHere = false; // the buyer ticked "I agree" on this page
 
     const load = async () => {
       order = await api('GET', `/api/orders/${id}`, undefined, { key, quiet401: true, wallet: Boolean(state.walletKey) });
@@ -1964,7 +1971,10 @@
             ${o.stages.map((s) => stageStep(o, s, role)).join('')}
           </ol>
           ${o.stages.some((st) => ['released', 'refunded', 'split', 'locked', 'shipped', 'delivered', 'submitted', 'disputed'].includes(st.status)) ? `<p class="proof-link"><a href="/proof?deal=${esc(o.id.slice(0, 6))}">${UI.icons.lock} See this deal's locks on the live proof page</a></p>` : ''}
-          <details class="more"><summary>Deal history</summary>
+          <details class="more record" id="dealRecord"><summary>Deal record <span class="muted small">(tamper-evident)</span></summary>
+            <div class="record-body"><p class="muted small">Checking the record\u2026</p></div>
+          </details>
+          <details class="more"><summary>Plain history</summary>
             <p class="muted small">${role === 'seller' || role === 'buyer' ? `<a href="/u/${encodeURIComponent((role === 'seller' ? o.buyerHandle : o.sellerHandle) || '')}" data-link class="link-btn">See ${esc(role === 'seller' ? o.buyerName : o.sellerName)}'s record</a>` : ''}</p>
             <ul class="history" style="margin-top:8px">
               ${o.history.slice().reverse().map((h) => `<li><span>${esc(h.note)}</span><time>${new Date(h.at).toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></li>`).join('')}
@@ -1979,6 +1989,33 @@
     };
 
 
+
+    const KIND = { created: 'Agreement', agreed: 'Agreement', accepted: 'Agreement', deposit_paid: 'Money', stage_locked: 'Money', shipped: 'Submitted', submitted: 'Submitted', delivered: 'Delivered', released: 'Accepted', dispute_opened: 'Dispute', seller_responded: 'Dispute', decision: 'Decision', refunded: 'Money', split: 'Money', cancelled: 'Closed', declined: 'Closed' };
+    const KIND_NOTE = { Submitted: 'The seller says it was sent or done. This is not proof it arrived or is right.', Delivered: 'Delivery was reported. The buyer still checks it.', Accepted: 'The buyer accepted, or the check window passed with no problem.' };
+    const hx = (h) => `<span class="num" title="${esc(h)}">${esc(String(h).slice(0, 10))}\u2026${esc(String(h).slice(-4))}</span>`;
+    async function loadRecord(rec) {
+      const body = rec.querySelector('.record-body');
+      try {
+        const a = await api('GET', `/api/orders/${id}/audit`, undefined, { key, wallet: Boolean(state.walletKey) });
+        rec.dataset.loaded = '1';
+        const ok = a.chain.ok && (!a.agreement || a.agreement.matches);
+        body.innerHTML = `<p class="rec-status ${ok ? 'ok' : 'bad'}">${ok ? `\u2713 Record checks out: ${a.chain.entries} entries, each sealed to the one before${a.chain.unchained ? ` (${a.chain.unchained} older entries from before sealing)` : ''}.` : `\u2715 ${esc(a.chain.reason || 'The agreement does not match its fingerprint.')}`}</p>
+          <ol class="rec-list">${a.history.map((h) => {
+            const kind = KIND[h.event] || 'Update';
+            const d = h.data || {};
+            const ev = (d.evidence || []).map((e) => `<li>${/^\/uploads\//.test(e.file) ? 'File' : 'Link or note'} ${e.sha256 ? `fingerprint ${hx(e.sha256)}` : `<span class="muted">${esc(e.file.slice(0, 60))}</span>`}</li>`).join('');
+            const fib = (d.fiber || []).map((f) => `<li><code>${esc(f.call)}</code> ${esc(f.amountCkb)} CKB \u00b7 hash ${hx(f.paymentHash)}${f.preimage ? ` \u00b7 secret ${hx(f.preimage)}` : ''}${f.ms != null ? ` \u00b7 ${f.ms} ms` : ''}</li>`).join('');
+            const dec = h.event === 'decision' ? `<li>Reviewer: <b>${esc(d.reviewer || '?')}</b> \u00b7 outcome: <b>${esc(d.outcome)}</b>${d.reason ? ` \u00b7 reason: ${esc(d.reason)}` : ''} \u00b7 ${(d.evidenceConsidered || []).length} pieces of evidence considered</li>` : '';
+            return `<li class="rec-item k-${kind.toLowerCase()}"><div class="rec-top"><span class="rec-kind">${kind}</span><time>${new Date(h.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></div>
+              <p>${esc(h.note)}</p>${KIND_NOTE[kind] ? `<p class="muted small">${KIND_NOTE[kind]}</p>` : ''}
+              ${dec || ev || fib ? `<ul class="rec-data">${dec}${ev}${fib}</ul>` : ''}
+              ${h.hash ? `<p class="rec-hash muted small">seal ${hx(h.hash)}</p>` : ''}</li>`;
+          }).join('')}</ol>
+          <p class="muted small">How to check it yourself: ${esc(a.howToCheck)}</p>`;
+      } catch (err) {
+        body.innerHTML = `<p class="muted small">${esc(err.message || 'Could not load the record.')}</p>`;
+      }
+    }
     const money = (ckb) => usd(ckb) || `${fmt(ckb)} CKB`;
     const termsCard = (o, r) => {
       const t = o.terms || { shipDays: 5, workDays: 7, checkDays: 3 };
@@ -1998,7 +2035,7 @@
       return `<section class="terms" aria-label="Deal terms">
         <div class="terms-row">
           <div class="terms-who"><span class="avatar">${esc(initials(o.sellerName))}</span><div><b>${esc(o.sellerName)}</b><span class="muted small">Seller${sel.accountNo ? ` \u00b7 ${esc(acct(sel.accountNo))}` : ''}</span></div></div>
-          <a class="terms-rec" href="/u/${encodeURIComponent(o.sellerHandle || '')}" data-link><b class="num">${sel.completed || 0}</b><span class="muted small">deals completed${sel.disputes ? ` \u00b7 ${sel.disputes} with a problem` : ''}</span></a>
+          <a class="terms-rec" href="/u/${encodeURIComponent(o.sellerHandle || '')}" data-link><b class="num">${sel.completed || 0}</b><span class="muted small">deals completed${sel.settledCkb ? ` \u00b7 ${esc(usd(sel.settledCkb) || fmt(sel.settledCkb) + ' CKB')} paid out` : ''}</span><span class="muted small">${sel.buyerConfirmed || 0} confirmed by buyers \u00b7 ${sel.disputes || 0} disputes \u00b7 ${sel.refunds || 0} refunds${sel.repeatBuyers ? ` \u00b7 ${sel.repeatBuyers} repeat buyers` : ''}</span></a>
         </div>
         <div class="terms-what">
           <span class="muted small">${goods ? 'What you\u2019re buying' : 'The work'}${r === 'seller' ? ' (as the buyer sees it)' : ''}</span>
@@ -2011,8 +2048,13 @@
         <ul class="terms-rules">
           <li>${UI.icons.lock}<span>${goods ? `The seller has <b>${d(t.shipDays)}</b> to ship after the money is locked. If they don\u2019t, it goes back to ${youBuy ? 'you' : 'the buyer'} automatically.` : `The seller has <b>${d(t.workDays)}</b> to deliver each stage. If they don\u2019t, it goes back automatically.`}</span></li>
           <li>${UI.icons.check}<span>After ${goods ? 'delivery' : 'the work is delivered'}, ${youBuy ? 'you have' : 'the buyer has'} <b>${d(t.checkDays)}</b> to check it. Release it, or report a problem. If ${youBuy ? 'you do' : 'they do'} nothing, it\u2019s released to the seller.</span></li>
-          <li>${UI.icons.deals}<span>If there\u2019s a problem, the money stays locked and a PayDuo reviewer decides: release, refund or split.</span></li>
+          <li>${UI.icons.deals}<span>If there\u2019s a problem, the money stays locked and a PayDuo reviewer decides: release, refund or split. The decision, who made it, and the Fiber call that moved the money go on the deal record.</span></li>
         </ul>
+        ${o.agreement ? `<div class="terms-agree">
+          <p class="muted small">Agreement fingerprint <span class="num fp" title="${esc(o.agreement.hash)}">${esc(o.agreement.hash.slice(0, 12))}\u2026${esc(o.agreement.hash.slice(-6))}</span> \u00b7 <button type="button" class="link-btn small" data-dl-agreement>Download terms</button></p>
+          ${r === 'buyer' && !o.agreement.buyerAgreedAt && o.status !== 'proposed' ? `<label class="agree" id="agreeBox"><input type="checkbox" id="agreeTick" ${agreedHere ? 'checked' : ''} /><span><b>I agree to these terms</b><span class="muted small">Your agreement is recorded against this fingerprint. If the seller changes anything, the fingerprint changes and you\u2019ll be asked again.</span></span></label>`
+            : `<p class="small agreed">${o.agreement.sellerAgreedAt ? '\u2713 Seller agreed' : 'Seller hasn\u2019t agreed yet'} \u00b7 ${o.agreement.buyerAgreedAt ? '\u2713 Buyer agreed' : 'Buyer hasn\u2019t agreed yet'}</p>`}
+        </div>` : ''}
       </section>`;
     };
 
@@ -2030,8 +2072,8 @@
     const payBlock = (what, invoice, amt, label, stageIndex) => {
       if (state.walletKey) {
         return `<div class="act">${what === 'deposit' ? '' : '<p class="step-msg">Locked until you receive it.</p>'}
-          <button class="btn btn-volt" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${usd(amt) || fmt(amt) + ' CKB'}</span></button>
-          <button class="btn btn-ghost" data-act="paybank" data-amt="${amt}" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>Pay by bank transfer instead</button></div>`;
+          <button class="btn btn-volt ${order.agreement && !order.agreement.buyerAgreedAt && !agreedHere ? 'is-off' : ''}" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${usd(amt) || fmt(amt) + ' CKB'}</span></button>
+          <button class="btn btn-ghost ${order.agreement && !order.agreement.buyerAgreedAt && !agreedHere ? 'is-off' : ''}" data-act="paybank" data-amt="${amt}" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>Pay by bank transfer instead</button></div>`;
       }
       return `<div class="act"><button class="btn btn-volt" data-act="login">Log in to pay</button>
         ${invoice ? `<button class="link-btn small" data-copytext="${esc(invoice)}">Or copy the payment request for another Fiber wallet</button>` : ''}</div>`;
@@ -2128,14 +2170,30 @@
       $$('[data-copytext]').forEach((b) => b.addEventListener('click', () => copy(b.dataset.copytext, 'Payment request copied')));
       $$('[data-open]').forEach((b) => b.addEventListener('click', () => { openForm = b.dataset.open; draw(); }));
       $$('[data-close]').forEach((b) => b.addEventListener('click', () => { openForm = null; draw(); }));
+      const ag = $('#agreeTick');
+      if (ag) ag.addEventListener('change', () => { agreedHere = ag.checked; $$('[data-act="pay"], [data-act="paybank"]').forEach((x) => x.classList.toggle('is-off', !agreedHere)); });
+      $$('[data-dl-agreement]').forEach((x) => x.addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify({ hash: order.agreement.hash, terms: order.agreement.terms }, null, 2)], { type: 'application/json' });
+        const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = `payduo-agreement-${order.id.slice(0, 6)}.json`; el.click();
+      }));
+      const rec = $('#dealRecord');
+      if (rec) rec.addEventListener('toggle', () => { if (rec.open && !rec.dataset.loaded) loadRecord(rec); });
       $$('[data-act]').forEach((b) => b.addEventListener('click', () => {
         const i = b.dataset.i;
         const a = b.dataset.act;
         if (a === 'login') { store.set('afterLogin', location.pathname + location.search); go('/login'); return; }
-        const payNow = () => withPin(`Pay for ${order.title}`, (pin) => run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, undefined, { ...k, pin }), i == null ? 'Deposit paid' : 'Paid and locked', true));
+        const agreementHash = order.agreement ? order.agreement.hash : undefined;
+        const mustAgree = ['pay', 'paybank'].includes(a) && order.agreement && !order.agreement.buyerAgreedAt && !agreedHere;
+        if (mustAgree) {
+          const box = $('#agreeBox');
+          if (box) { box.classList.add('shake'); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => box.classList.remove('shake'), 600); }
+          toast('Tick "I agree to these terms" first.', true);
+          return;
+        }
+        const payNow = () => withPin(`Pay for ${order.title}`, (pin) => run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, { agreementHash }, { ...k, pin }), i == null ? 'Deposit paid' : 'Paid and locked', true));
         if (a === 'pay') return payNow();
         if (a === 'paybank') return busy(b, () => bankSheet(Number(b.dataset.amt), order.title, payNow));
-        if (a === 'accept') return run(b, () => api('POST', `${base}/accept`, undefined, k), 'Deal accepted. The buyer can pay now.');
+        if (a === 'accept') return run(b, () => api('POST', `${base}/accept`, { agreementHash }, k), 'Deal accepted. The buyer can pay now.');
         if (a === 'decline') {
           if (!confirm('Decline this deal? The buyer will see that you said no.')) return;
           return run(b, () => api('POST', `${base}/decline`, undefined, k), 'Deal declined');

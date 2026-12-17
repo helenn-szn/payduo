@@ -1157,3 +1157,30 @@ body.landing-on #view { max-width: 1180px; padding: 0 24px 40px; }
 @media (max-width: 480px) { .hold-flow { grid-template-columns: 1fr; } }
 .proof-link a { display: inline-flex; gap: 8px; align-items: center; color: var(--volt); font-size: 15px; margin: 18px 0 0; } .proof-link svg { width: 18px; height: 18px; }
 .sample-link { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin: 0 0 18px; border-radius: var(--r-md); border: 1px dashed var(--line); text-decoration: none; color: var(--text); } .sample-link svg { width: 20px; height: 20px; color: var(--volt); } .sample-link .chev { margin-left: auto; color: var(--muted); }
+
+/* Agreement + deal record */
+.terms-agree { display: grid; gap: 12px; }
+.terms-agree p { margin: 0; }
+.fp { color: var(--text); }
+.agree { display: grid; grid-template-columns: 24px 1fr; gap: 12px; padding: 14px; border-radius: var(--r-md); border: 1px solid var(--volt); background: rgba(166,240,90,.06); cursor: pointer; }
+.agree input { width: 22px; height: 22px; accent-color: var(--volt); margin-top: 2px; }
+.agree span { display: flex; flex-direction: column; gap: 4px; }
+.agree.shake { animation: shake .5s; }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+.agreed { color: var(--volt); }
+.btn.is-off { opacity: .45; }
+.record summary .muted { font-weight: 400; }
+.rec-status { padding: 10px 12px; border-radius: 10px; font-size: 14px; margin: 10px 0; }
+.rec-status.ok { background: rgba(166,240,90,.08); color: var(--volt); }
+.rec-status.bad { background: rgba(255,107,107,.1); color: #ff6b6b; }
+.rec-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.rec-item { padding: 12px 14px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel); }
+.rec-item p { margin: 4px 0 0; }
+.rec-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+.rec-kind { font-weight: 600; color: var(--text); }
+.k-accepted .rec-kind, .k-money .rec-kind { color: var(--volt); }
+.k-dispute .rec-kind, .k-decision .rec-kind { color: #ffcf5a; }
+.rec-data { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); display: grid; gap: 4px; word-break: break-all; }
+.rec-data code { color: var(--volt); }
+.rec-hash { margin-top: 6px !important; }
+@media (max-width: 520px) { .terms-row { flex-direction: column; align-items: flex-start; } .terms-rec { text-align: left; } }

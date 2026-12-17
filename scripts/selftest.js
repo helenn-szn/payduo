@@ -651,6 +651,42 @@ async function main() {
     assert.strictEqual(st.pending, undefined);
   });
 
+  await test('Agreement: terms have a fingerprint; paying against changed terms is refused', async () => {
+    const c = await dress({ description: 'Blue ankara, size 12' });
+    const audit = await ok('GET', `/api/orders/${c.order.id}/audit`, { key: c.buyerKey });
+    assert.ok(/^0x[0-9a-f]{64}$/.test(audit.agreement.hash));
+    assert.strictEqual(audit.agreement.matches, true);
+    assert.strictEqual(audit.agreement.terms.item.description, 'Blue ankara, size 12');
+    assert.ok(audit.agreement.sellerAgreedAt && !audit.agreement.buyerAgreedAt);
+    const wrong = await call('POST', `/api/orders/${c.order.id}/deposit/pay`, { key: c.buyerKey, wallet: W.ada, body: { agreementHash: '0x' + 'ab'.repeat(32) } });
+    assert.strictEqual(wrong.status, 409);
+    await ok('POST', `/api/orders/${c.order.id}/deposit/pay`, { key: c.buyerKey, wallet: W.ada, body: { agreementHash: audit.agreement.hash } });
+    const after = await ok('GET', `/api/orders/${c.order.id}/audit`, { key: c.buyerKey });
+    assert.ok(after.agreement.buyerAgreedAt);
+    assert.ok(after.history.some((h) => h.event === 'agreed' && h.data.agreement === audit.agreement.hash && h.data.explicit === true));
+  });
+
+  await test('Audit trail: every step is hash-chained, names its Fiber call, and tampering is detected', async () => {
+    const c = await dressLocked();
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/ship`, { key: c.sellerKey, body: { proof: 'GIG 555' } });
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/approve`, { key: c.buyerKey });
+    const a = await ok('GET', `/api/orders/${c.order.id}/audit`, { key: c.buyerKey });
+    assert.strictEqual(a.chain.ok, true);
+    const rel = a.history.find((h) => h.event === 'released');
+    assert.strictEqual(rel.data.fiber[0].call, 'settle_invoice');
+    const crypto = require('crypto');
+    const f = rel.data.fiber[0];
+    assert.strictEqual('0x' + crypto.createHash('sha256').update(Buffer.from(f.preimage.slice(2), 'hex')).digest('hex'), f.paymentHash);
+    assert.ok(a.history.some((h) => h.event === 'shipped' && h.data.kind === 'submitted'));
+    // Change one word in the stored history: the chain check catches it.
+    const { verifyChain } = require('../src/engine');
+    const h = JSON.parse(JSON.stringify(a.history));
+    h[1].note += ' (edited)';
+    const v = verifyChain(h);
+    assert.strictEqual(v.ok, false);
+    assert.strictEqual(v.brokenAt, 1);
+  });
+
   A.server.close();
   hook.close();
   servers.forEach((s) => s.close());
