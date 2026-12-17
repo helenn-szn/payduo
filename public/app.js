@@ -2218,7 +2218,7 @@
       if (state.walletKey) {
         return `<div class="act">
           <button class="btn btn-volt ${order.agreement && !order.agreement.buyerAgreedAt && !agreedHere ? 'is-off' : ''}" data-act="pay" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>${label} <span class="num">${usd(amt) || fmt(amt) + ' CKB'}</span></button>
-          <button class="btn btn-ghost ${order.agreement && !order.agreement.buyerAgreedAt && !agreedHere ? 'is-off' : ''}" data-act="paybank" data-amt="${amt}" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>Pay by bank transfer instead</button></div>`;
+          <button class="btn btn-ghost ${order.agreement && !order.agreement.buyerAgreedAt && !agreedHere ? 'is-off' : ''}" data-act="paybank" data-amt="${amt}" ${stageIndex != null ? `data-i="${stageIndex}"` : ''}>Pay by bank</button></div>`;
       }
       return `<div class="act"><button class="btn btn-volt" data-act="login">Log in to pay</button>
         ${invoice ? `<button class="link-btn small" data-copytext="${esc(invoice)}">Copy Fiber payment request</button>` : ''}</div>`;
