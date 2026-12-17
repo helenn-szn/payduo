@@ -16,6 +16,26 @@ PayDuo isn't trying to be another payment link. It makes **doing business with a
 - **Demo video:** _link added on submission_
 - **Hackathon:** Show Me the Use Case: Fiber Network Product Hackathon (Nervos Community Catalyst, on CKBoost, 4–18 Dec 2026). New project, built during the hackathon.
 
+## Screenshots
+
+Taken from the live app (payduo.vercel.app, CKB testnet). All 13 are in [docs/screenshots](docs/screenshots).
+
+![PayDuo landing page](docs/screenshots/01-landing.png)
+
+| The buyer's view of a deal | The seller's wallet |
+| --- | --- |
+| ![Deal page, buyer's view: seller record, payment plan, rules and "I agree"](docs/screenshots/06-deal-buyer.png) | ![Wallet with locked and free balances](docs/screenshots/04-wallet.png) |
+| **Start a deal** | **Live proof from our Fiber node** |
+| ![New deal: check and create](docs/screenshots/05-new-deal.png) | ![Live proof page: money rules and locked payments](docs/screenshots/10-proof.png) |
+
+On a phone:
+
+<p>
+  <img src="docs/screenshots/03-landing-mobile.png" width="250" alt="Landing page on a phone" />
+  <img src="docs/screenshots/12-wallet-mobile.png" width="250" alt="Wallet on a phone" />
+  <img src="docs/screenshots/13-deal-mobile.png" width="250" alt="Deal page on a phone" />
+</p>
+
 ---
 
 ## Judges' 2-minute test
