@@ -435,6 +435,8 @@
       </div>` : ''}
     </div>`;
     const form = $('#login');
+    const pre = new URLSearchParams(location.search).get('u');
+    if (pre) { form.username.value = '@' + pre.replace(/^@/, ''); form.password.focus(); }
     const doLogin = async (username, password) => {
       const r = await api('POST', '/api/login', { username, password }, { wallet: false });
       signIn(r);
@@ -481,9 +483,8 @@
         <label class="field"><span>Password</span><span class="prefix-wrap pw-wrap"><input class="input" name="password" type="password" autocomplete="new-password" placeholder="Create a password" /><button type="button" class="pw-eye" aria-label="Show password">Show</button></span><span class="live" data-for="password"></span></label>
         <label class="check"><input type="checkbox" name="agree" /> <span>I agree to the PayDuo terms and privacy policy</span></label>
         <button class="btn btn-volt btn-block" type="submit" disabled>Create account</button>
-        <p class="muted small center">Next, you'll set a 4-digit PIN to approve payments.</p>
       </form>
-      <p class="muted">Already have an account? <a href="/login" data-link class="link-btn">Log in</a></p></div>`;
+      <p class="muted center">Already have an account? <a href="/login" data-link class="link-btn">Log in</a></p></div>`;
     const f = $('#f');
     const live = (n) => $(`.live[data-for="${n}"]`);
     const ok = { name: false, username: false, phone: false, password: false };
@@ -511,7 +512,7 @@
         const r = await api('GET', '/api/signup/check?username=' + encodeURIComponent(v), undefined, { wallet: false }).catch(() => null);
         if (!r || r.username !== f.username.value) return;
         ok.username = r.valid && r.available;
-        show('username', ok.username ? `<span class="good">${UI.icons.check} @${esc(v)} is free</span>` : `<span class="bad-text">@${esc(v)} is taken. Try another.</span>`);
+        show('username', ok.username ? `<span class="good">${UI.icons.check} @${esc(v)} is free</span>` : `<span class="bad-text">@${esc(v)} already has an account. Is it you? <a href="/login?u=${encodeURIComponent(v)}" data-link class="link-btn">Log in</a></span>`);
         refresh();
       }, 350);
     });
