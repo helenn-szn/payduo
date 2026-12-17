@@ -1111,6 +1111,7 @@
       new Promise((_, rej) => setTimeout(() => rej(new Error('it took too long to reach the CKB testnet. Check your connection and try again.')), 120000)),
     ]);
     own.fiber = fiber;
+    window.__pdOwn = own; // for checking the node from the browser console
     own.info = await fiber.nodeInfo();
     api('POST', '/api/own/link', { pubkey: own.info.pubkey }).catch(() => {});
     return own.info;
@@ -1265,7 +1266,26 @@
         const payee = pa.PayeePublicKey || pa.payee_public_key;
         if (payee) hop_hints = (await api('GET', `/api/own/hints?pubkey=${payee}`)).hints;
       } catch { /* pay without hints */ }
-      const r = await own.fiber.sendPayment({ invoice, ...(hop_hints && hop_hints.length ? { hop_hints } : {}) });
+      let r;
+      try {
+        r = await own.fiber.sendPayment({ invoice, ...(hop_hints && hop_hints.length ? { hop_hints } : {}) });
+      } catch (err) {
+        // A brand-new private channel may not be in this node's map yet: give it the exact route,
+        // this browser -> PayDuo hub -> seller, over the two channels we know.
+        if (!/no path/i.test(String(err && err.message || err)) || !hop_hints || !hop_hints.length) throw err;
+        const mine = ((await own.fiber.listChannels({})).channels || []).find((c) => c.pubkey === own.gw.hubPubkey && /READY/i.test(c.state.state_name));
+        if (!mine) throw err;
+        const parsed = await own.fiber.parseInvoice({ invoice });
+        const pa = (parsed.invoice.data.attrs || []).find((a) => a.PayeePublicKey || a.payee_public_key) || {};
+        const route = await own.fiber.buildRouter({
+          amount: parsed.invoice.amount,
+          hops_info: [
+            { pubkey: own.gw.hubPubkey, channel_outpoint: mine.channel_outpoint },
+            { pubkey: pa.PayeePublicKey || pa.payee_public_key, channel_outpoint: hop_hints[0].channel_outpoint },
+          ],
+        });
+        r = await own.fiber.sendPaymentWithRouter({ invoice, router: route.router_hops });
+      }
       for (let i = 0; i < 20; i++) {
         const p = await own.fiber.getPayment({ payment_hash: r.payment_hash });
         if (p.status === 'Success' || p.status === 'Inflight' && i > 6) return p;
