@@ -1174,7 +1174,7 @@
             <button type="button" role="radio" data-kind="service" aria-checked="${d.kind === 'service'}">${UI.icons.service}A service</button>
           </div>
           <label class="field"><span>Name</span><input class="input" name="title" value="${esc(d.title)}" maxlength="120" placeholder="${d.kind === 'goods' ? 'Custom emerald dress' : 'Logo and brand design'}" /></label>
-          <label class="field"><span>Price</span><span class="amount-wrap amount-big dollar"><b class="cur">${rate ? esc(curSymbol(d.cur)) : ''}</b><input class="input input-amount" name="price" value="${esc(d.price)}" inputmode="decimal" placeholder="0.00" />${unitHtml()}</span><span class="hint" id="ckbhint">${d.price && rate ? `= ${fmt(ck(d.price))} CKB, sent over Fiber` : ''}</span></label>
+          <label class="field"><span>Price</span><span class="amount-wrap amount-big dollar"><b class="cur">${rate ? esc(curSymbol(d.cur)) : ''}</b><input class="input input-amount" name="price" value="${esc(d.price)}" inputmode="decimal" placeholder="0.00" ${rate ? `style="padding-left:calc(${[...curSymbol(d.cur)].length}ch + 36px)"` : ''} />${unitHtml()}</span><span class="hint" id="ckbhint">${d.price && rate ? `= ${fmt(ck(d.price))} CKB, sent over Fiber` : ''}</span></label>
           <label class="field"><span>Details <span class="muted">(optional)</span></span><textarea class="textarea" name="desc" placeholder="${d.kind === 'goods' ? 'Size, colour, delivery date' : 'What\u2019s included, deadline'}">${esc(d.desc)}</textarea></label>`),
         wire: (f) => {
           $$('[data-kind]').forEach((b) => b.addEventListener('click', () => { save(f); d.kind = b.dataset.kind; if (d.kind === 'goods' && d.type === 'milestones') d.type = 'escrow'; draw(); }));

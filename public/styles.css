@@ -934,3 +934,8 @@ a.switch-row { text-decoration: none; color: inherit; }
   .role-card { padding: 20px; }
   .role-title { font-size: 22px; }
 }
+/* The currency symbol uses the same font and size as the amount, so the amount always starts after it */
+.amount-wrap.dollar .cur { font-size: inherit; }
+.amount-big.dollar .cur, .amount-big.dollar .input-amount { font-family: var(--display); font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+.amount-wrap.dollar .cur { left: 20px; line-height: 1; }
+.amount-wrap.dollar .cur:not(:empty) + .input-amount { padding-left: unset; }
