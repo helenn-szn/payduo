@@ -1277,8 +1277,10 @@
         if (!mine) throw err;
         const parsed = await own.fiber.parseInvoice({ invoice });
         const pa = (parsed.invoice.data.attrs || []).find((a) => a.PayeePublicKey || a.payee_public_key) || {};
+        const fd = (parsed.invoice.data.attrs || []).find((a) => a.FinalHtlcMinimumExpiryDelta || a.final_htlc_minimum_expiry_delta) || {};
         const route = await own.fiber.buildRouter({
           amount: parsed.invoice.amount,
+          ...(fd.FinalHtlcMinimumExpiryDelta || fd.final_htlc_minimum_expiry_delta ? { final_tlc_expiry_delta: fd.FinalHtlcMinimumExpiryDelta || fd.final_htlc_minimum_expiry_delta } : {}),
           hops_info: [
             { pubkey: own.gw.hubPubkey, channel_outpoint: mine.channel_outpoint },
             { pubkey: pa.PayeePublicKey || pa.payee_public_key, channel_outpoint: hop_hints[0].channel_outpoint },
