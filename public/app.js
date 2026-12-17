@@ -2155,7 +2155,7 @@
       rows.push(['Buyer reports a problem, with evidence', 'Freeze only that stage\u2019s locked money', `${BUYER} reports · ${AUTO} freeze`]);
       rows.push(['A reviewer weighs both sides\u2019 evidence against these terms', `Release, refund${o.holdbackPercent ? ', or split' : ''} that stage`, REV]);
       return `<table class="cond-table"><thead><tr><th>When</th><th>Money</th><th>Decided by</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${x[0]}</td><td>${x[1]}</td><td>${x[2]}</td></tr>`).join('')}</tbody></table>
-        <p class="muted small">PayDuo\u2019s software only acts on facts it can check: a payment arrived, a deadline passed. Whether an item or a piece of work is good is always decided by a person.</p>`;
+        <p class="muted small">Software only handles payments and deadlines. A person always judges the item or work.</p>`;
     };
     const money = (ckb) => usd(ckb) || `${fmt(ckb)} CKB`;
     const termsCard = (o, r) => {
@@ -2166,36 +2166,38 @@
       const dep = o.deposit ? o.deposit.amountCkb : o.plannedDepositCkb || 0;
       const pct = (x) => Math.round((x / o.priceCkb) * 100);
       const youBuy = r === 'buyer' || r === null;
+      const seller = esc(o.sellerName);
       const plan = [];
-      if (dep > 0) plan.push(`<li><span class="pl-dot paid"></span><div><span><b>Deposit: ${money(dep)}</b> <span class="muted">(${pct(dep)}%)</span></span><span class="muted small">Paid first. Goes to ${esc(o.sellerName)} straight away so ${goods ? 'they can start' : 'work can start'}. It isn't refundable through PayDuo.</span></div></li>`);
+      if (dep > 0) plan.push(`<li><span class="pl-dot paid"></span><div><span><b>${money(dep)}</b> <span class="muted">now</span></span><span class="muted small">Goes to ${seller} to start. Not refundable.</span></div></li>`);
       o.stages.forEach((st, i) => {
-        const name = o.stages.length > 1 ? `Stage ${i + 1}: ${esc(st.title)}` : dep > 0 ? 'Balance' : 'Full price';
-        plan.push(`<li><span class="pl-dot locked"></span><div><span><b>${name}: ${money(st.amountCkb)}</b> <span class="muted">(${pct(st.amountCkb)}%)</span></span><span class="muted small">Locked on Fiber. ${esc(o.sellerName)} gets it only when ${youBuy ? 'you confirm' : 'the buyer confirms'} ${goods ? 'the item arrived as described' : 'this part of the work is done'}.${st.description ? ' ' + esc(st.description) : ''}</span></div></li>`);
+        const when = o.stages.length > 1 ? esc(st.title) : dep > 0 ? 'on delivery' : (goods ? 'on delivery' : 'when done');
+        plan.push(`<li><span class="pl-dot locked"></span><div><span><b>${money(st.amountCkb)}</b> <span class="muted">${when}</span></span><span class="muted small">Locked. Released when ${youBuy ? 'you' : 'the buyer'} confirm${youBuy ? '' : 's'}.</span></div></li>`);
       });
-      if (o.holdbackPercent > 0) plan.push(`<li><span class="pl-dot"></span><div><b>${o.holdbackPercent}% kept back</b><span class="muted small">From each locked payment, held a little longer as a guarantee.</span></div></li>`);
+      if (o.holdbackPercent > 0) plan.push(`<li><span class="pl-dot"></span><div><b>${o.holdbackPercent}% kept back</b><span class="muted small">Held a little longer as a guarantee.</span></div></li>`);
+      const bar = [dep > 0 ? `<i class="pb paid" style="flex:${pct(dep)}"></i>` : '', ...o.stages.map((st) => `<i class="pb locked" style="flex:${pct(st.amountCkb)}"></i>`)].join('');
+      const you = youBuy ? 'you' : 'the buyer';
       return `<section class="terms" aria-label="Deal terms">
         <div class="terms-row">
-          <div class="terms-who"><span class="avatar">${esc(initials(o.sellerName))}</span><div><b>${esc(o.sellerName)}</b><span class="muted small">Seller${sel.accountNo ? ` \u00b7 ${esc(acct(sel.accountNo))}` : ''}</span></div></div>
-          <a class="terms-rec" href="/u/${encodeURIComponent(o.sellerHandle || '')}" data-link><b class="num">${sel.completed || 0}</b><span class="muted small">deals completed${sel.settledCkb ? ` \u00b7 ${esc(usd(sel.settledCkb) || fmt(sel.settledCkb) + ' CKB')} paid out` : ''}</span><span class="muted small">${sel.buyerConfirmed || 0} confirmed by buyers \u00b7 ${sel.disputes || 0} disputes \u00b7 ${sel.refunds || 0} refunds${sel.repeatBuyers ? ` \u00b7 ${sel.repeatBuyers} repeat buyers` : ''}</span></a>
+          <div class="terms-who"><span class="avatar">${esc(initials(o.sellerName))}</span><div><b>${seller}</b><span class="muted small">Seller${sel.accountNo ? ` \u00b7 ${esc(acct(sel.accountNo))}` : ''}</span></div></div>
+          <a class="terms-rec" href="/u/${encodeURIComponent(o.sellerHandle || '')}" data-link><span><b class="num">${sel.completed || 0}</b> done</span><span><b class="num">${sel.disputes || 0}</b> disputes</span></a>
         </div>
         <div class="terms-what">
-          <span class="muted small">${goods ? 'What you\u2019re buying' : 'The work'}${r === 'seller' ? ' (as the buyer sees it)' : ''}</span>
-          ${o.description ? `<p>${esc(o.description)}</p>` : `<p class="muted">The seller didn\u2019t add a description. Ask them for photos or details before you pay.</p>`}
+          ${o.description ? `<p>${esc(o.description)}</p>` : `<p class="muted">No description. Ask the seller for photos first.</p>`}
         </div>
         <div class="terms-plan">
-          <span class="muted small">How ${youBuy ? 'you pay' : 'the buyer pays'}: <b class="txt">${esc(TYPE_NAMES[o.type])}</b></span>
+          <div class="plan-bar">${bar}</div>
           <ol class="plan-list">${plan.join('')}</ol>
         </div>
         <ul class="terms-rules">
-          <li>${UI.icons.lock}<span>${goods ? `The seller has <b>${d(t.shipDays)}</b> to ship after the money is locked. If they don\u2019t, it goes back to ${youBuy ? 'you' : 'the buyer'} automatically.` : `The seller has <b>${d(t.workDays)}</b> to deliver each stage. If they don\u2019t, it goes back automatically.`}</span></li>
-          <li>${UI.icons.check}<span>After ${goods ? 'delivery' : 'the work is delivered'}, ${youBuy ? 'you have' : 'the buyer has'} <b>${d(t.checkDays)}</b> to check it. Release it, or report a problem. If ${youBuy ? 'you do' : 'they do'} nothing, it\u2019s released to the seller.</span></li>
-          <li>${UI.icons.deals}<span>If there\u2019s a problem, the money stays locked and a PayDuo reviewer decides: release, refund or split. The decision, who made it, and the Fiber call that moved the money go on the deal record.</span></li>
+          <li>${UI.icons.lock}<span>${goods ? `Not shipped in <b>${d(t.shipDays)}</b>? Refunded automatically.` : `Not delivered in <b>${d(t.workDays)}</b>? Refunded automatically.`}</span></li>
+          <li>${UI.icons.check}<span><b>${d(t.checkDays)}</b> to check it after ${goods ? 'delivery' : 'it\u2019s delivered'}.</span></li>
+          <li>${UI.icons.deals}<span>Problem? The money stays locked until a reviewer decides.</span></li>
         </ul>
-        <details class="conds"><summary>Deal conditions: what moves the money, and who checks it</summary>${condTable(o, r)}</details>
+        <details class="conds"><summary>See all the rules</summary>${condTable(o, r)}</details>
         ${o.agreement ? `<div class="terms-agree">
-          <p class="muted small">Agreement fingerprint <span class="num fp" title="${esc(o.agreement.hash)}">${esc(o.agreement.hash.slice(0, 12))}\u2026${esc(o.agreement.hash.slice(-6))}</span> \u00b7 <button type="button" class="link-btn small" data-dl-agreement>Download terms</button></p>
-          ${r === 'buyer' && !o.agreement.buyerAgreedAt && o.status !== 'proposed' ? `<label class="agree" id="agreeBox"><input type="checkbox" id="agreeTick" ${agreedHere ? 'checked' : ''} /><span><b>I agree to these terms</b><span class="muted small">Your agreement is recorded against this fingerprint. If the seller changes anything, the fingerprint changes and you\u2019ll be asked again.</span></span></label>`
+          ${r === 'buyer' && !o.agreement.buyerAgreedAt && o.status !== 'proposed' ? `<label class="agree" id="agreeBox"><input type="checkbox" id="agreeTick" ${agreedHere ? 'checked' : ''} /><span><b>I agree to these terms</b><span class="muted small">Saved on the deal record.</span></span></label>`
             : `<p class="small agreed">${o.agreement.sellerAgreedAt ? '\u2713 Seller agreed' : 'Seller hasn\u2019t agreed yet'} \u00b7 ${o.agreement.buyerAgreedAt ? '\u2713 Buyer agreed' : 'Buyer hasn\u2019t agreed yet'}</p>`}
+          <p class="muted small fp-line">Terms ID <span class="num fp" title="${esc(o.agreement.hash)}">${esc(o.agreement.hash.slice(0, 8))}</span> \u00b7 <button type="button" class="link-btn small" data-dl-agreement>Download</button></p>
         </div>` : ''}
       </section>`;
     };

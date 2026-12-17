@@ -1309,3 +1309,13 @@ body.landing-on .site-foot { padding-left: 0; padding-right: 0; }
   .lb-i + .lb-i::before { content: none; }
   .livebar .lb-go { flex-basis: 100%; padding-left: 22px; }
 }
+
+/* Terms card, simplified */
+.terms-rec { display: flex; flex-direction: row; gap: 14px; align-items: center; }
+.terms-rec span { font-size: 14px; color: var(--muted); }
+.terms-rec b { color: var(--text); font-size: 18px; margin-right: 2px; }
+.plan-bar { display: flex; gap: 4px; height: 10px; margin: 2px 0 14px; }
+.plan-bar .pb { border-radius: 999px; min-width: 10px; }
+.plan-bar .pb.paid { background: var(--volt); }
+.plan-bar .pb.locked { background: var(--hatch, repeating-conic-gradient(var(--volt) 0 25%, transparent 0 50%) 0 0/6px 6px); }
+.fp-line { margin-top: 8px; }
