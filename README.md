@@ -1,7 +1,7 @@
 # PayDuo
 
-**Protect the buyer. Protect the seller.**
-A wallet app where the money for a deal waits in the middle, locked on Fiber Network, until the buyer has what they paid for.
+**Payment protection for online deals.** PayDuo holds the money, locked on Fiber Network, until the deal is done.
+It stops three things that hurt Nigerian buyers and sellers: online vendor scams, card chargebacks from visitors after they fly home, and unpaid freelance work.
 
 PayDuo isn't trying to be another payment link. It makes **doing business with a stranger** safer, and lets you check that it did:
 
