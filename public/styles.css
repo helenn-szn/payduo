@@ -1369,3 +1369,16 @@ input[type=file] { width: 100%; font-size: 14px; }
 .keychips span.on { border-color: var(--volt); color: var(--volt); }
 @media (min-width: 641px) { .keychips { justify-content: flex-start; } }
 .try-more a { color: var(--volt); }
+
+/* Landing: say what PayDuo does at first glance */
+.hero-kicker { display: inline-block; margin: 0 0 18px; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--line); color: var(--volt); font-size: 15px; font-weight: 600; }
+.l2 .hero-h { font-size: clamp(36px, 3.9vw, 56px); }
+.l2 .hero-h .hl { white-space: normal; }
+.uses { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 0 0 18px; }
+.use-card { display: block; padding: 22px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); }
+.use-card h3 { font-size: 21px; margin: 14px 0 6px; }
+.use-card p { margin: 0; color: var(--muted); line-height: 1.5; font-size: 15px; }
+.use-ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: rgba(166,240,90,.12); color: var(--volt); }
+.use-ic svg { width: 22px; height: 22px; }
+@media (max-width: 900px) { .uses { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .l2 .hero-h { font-size: clamp(32px, 9vw, 42px); } }

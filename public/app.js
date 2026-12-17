@@ -856,14 +856,15 @@
     view.innerHTML = `<div class="land l2">
       <header class="land-top">
         <a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 3 })}</span><span class="brand-word">PAYDUO</span></a>
-        <nav class="land-nav"><a href="#how">How it works</a><a href="#keys">Who holds the key</a><a href="/proof" data-link>Proof</a>${seller || buyer ? '<a href="#try">Try it</a>' : ''}</nav>
+        <nav class="land-nav"><a href="#who">Who it's for</a><a href="#how">How it works</a><a href="/proof" data-link>Proof</a>${seller || buyer ? '<a href="#try">Try it</a>' : ''}</nav>
         <div class="land-auth"><a href="/login" data-link class="btn btn-ghost btn-sm">Log in</a><a href="/signup" data-link class="btn btn-volt btn-sm">Create account</a></div>
       </header>
 
       <section class="hero">
         <div class="hero-copy">
-          <h1 class="hero-h"><span class="hl">Protect the buyer.</span><span class="hl">Protect the seller.</span></h1>
-          <p class="hero-p">Agree the terms, lock the money on Fiber, and release it when the deal is done. Anyone can check that it happened exactly that way.</p>
+          <p class="hero-kicker">Payment protection for online deals</p>
+          <h1 class="hero-h"><span class="hl">We hold the money</span><span class="hl">until the deal is done.</span></h1>
+          <p class="hero-p">No more online vendor scams, card chargebacks or unpaid freelance work. The buyer pays into a lock on Fiber Network, and the seller gets it when the deal is done.</p>
           <div class="hero-cta">
             <a href="/signup" data-link class="btn btn-volt">Open a free wallet</a>
             ${seller || buyer ? '<a href="#try" class="btn btn-ghost">Try a demo deal</a>' : '<a href="/proof" data-link class="btn btn-ghost">See the live proof</a>'}
@@ -878,6 +879,12 @@
             <div class="flow-steps"><span class="fs fs1">Ada pays</span><span class="fs fs2">Money locked</span><span class="fs fs3">Tolu ships</span><span class="fs fs4">Released</span></div>
           </div>
         </div>
+      </section>
+
+      <section class="uses" id="who" aria-label="Who PayDuo is for">
+        <article class="use-card"><span class="use-ic">${UI.icons.item}</span><h3>Buying from an online vendor</h3><p>Your money waits until the item arrives. If it never comes, you get it back.</p></article>
+        <article class="use-card"><span class="use-ic">${UI.icons.lock}</span><h3>Selling to visitors from abroad</h3><p>They pay into a lock, not a card. No chargeback after they fly home.</p></article>
+        <article class="use-card"><span class="use-ic">${UI.icons.service}</span><h3>Freelancing for clients</h3><p>The client locks your fee before you start. You\u2019re paid when you deliver.</p></article>
       </section>
 
       <a class="livebar" href="/proof" data-link aria-live="polite"><span class="dot"></span><span id="liveText">Checking the PayDuo Fiber hub\u2026</span><span class="lb-go">See the proof</span></a>
@@ -1899,7 +1906,7 @@
       if (!d.buyer) return '';
       if (d.buyerUser) return `<div class="who-card ok"><span class="avatar">${esc(initials(d.buyerUser.name))}</span><span><b>${esc(d.buyerUser.name)}</b><span class="muted small num">${acct(d.buyerUser.accountNo)} \u00b7 PayDuo</span></span><span class="who-tick">${UI.icons.check}</span></div>`;
       if (/^[\d\s]+$/.test(d.buyer)) return d.buyer.replace(/\D/g, '').length === 10 ? `<p class="hint bad">No PayDuo account has this number.</p>` : '';
-      return `<div class="who-card"><span class="avatar">${esc(initials(d.buyer))}</span><span><b>${esc(d.buyer.replace(/^@/, ''))}</b><span class="muted small">Not on PayDuo yet. You\u2019ll get a link to send them.</span></span></div>`;
+      return `<div class="use-card"><span class="avatar">${esc(initials(d.buyer))}</span><span><b>${esc(d.buyer.replace(/^@/, ''))}</b><span class="muted small">Not on PayDuo yet. You\u2019ll get a link to send them.</span></span></div>`;
     }
 
     function drawStages() {

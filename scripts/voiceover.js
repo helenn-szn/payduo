@@ -22,8 +22,13 @@ const LINES = [
   ['13', 'Every step is sealed on the deal record. And anyone can check the real Fiber payments on our live proof page.'],
   ['14', 'The Fiber payments are real, on the CKB testnet. Bank transfers are simulated for now, until we have a licensed partner.'],
   ['15', 'PayDuo. Protect the buyer. Protect the seller.'],
+  ['16', 'Here is how it works. Ada pays into a Fiber hold invoice. The money leaves her wallet, and Tolu can see it is there. But it only opens when the deal is done. If not, it goes back to Ada.'],
+  ['17', 'The key to that lock is split three ways. Ada, Tolu, and PayDuo each hold a piece. Any two can open it. PayDuo alone can only ever refund.'],
+  ['18', 'Let us see it live, on the real app.'],
 ];
-const VOICES = { ezinne: 'en-NG-EzinneNeural', abeo: 'en-NG-AbeoNeural' };
+const ALL = { ezinne: 'en-NG-EzinneNeural', abeo: 'en-NG-AbeoNeural' };
+const pick = process.argv[2];
+const VOICES = pick ? { [pick]: ALL[pick] } : ALL;
 
 (async () => {
   for (const [name, voice] of Object.entries(VOICES)) {
