@@ -180,7 +180,12 @@ function createApp(config) {
   // ----- Create an order (seller) -----
   app.post('/api/orders', route(async (req) => {
     const me = needWallet(req);
-    const order = await engine.createOrder({ ...req.body, sellerWalletId: me.id, sellerToken: req.get('x-payduo-seller-token') || req.body.sellerToken });
+    let order = await engine.createOrder({ ...req.body, sellerWalletId: me.id, sellerToken: req.get('x-payduo-seller-token') || req.body.sellerToken });
+    // A payment link should be payable straight away: ask for the first payment now (not for a deposit deal,
+    // whose deposit request is already made).
+    if (req.body.payNow && order.status === 'active' && order.stages[0] && order.stages[0].status === 'pending') {
+      order = await engine.requestStage(order.id, 0);
+    }
     return {
       order: publicView(order, 'seller'),
       sellerKey: order.keys.seller,

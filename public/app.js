@@ -1078,7 +1078,7 @@
     await loadBank();
     const d = { buyer: '', buyerUser: null, kind: 'goods', title: '', desc: '', price: '', type: 'escrow', dep: 50, stages: [], hold: false };
     let step = 0;
-    const TOTAL = 4;
+    const TOTAL = 3;
     // Prices are typed in dollars; the CKB that actually moves over Fiber is shown under them.
     const rate = (state.bank && state.bank.usdPerCkb) || null;
     const ck = (u) => (rate ? Math.round((Number(u) / rate) * 100) / 100 : Number(u));
@@ -1086,7 +1086,7 @@
     const money = (u) => `<span class="num">${dollars(u)}</span>${rate ? ` <span class="muted">(${fmt(ck(u))} CKB)</span>` : ''}`;
     const unit = rate ? 'USD' : 'CKB';
     const total = () => (d.type === 'milestones' ? d.stages.reduce((t, s) => t + (Number(s.amountCkb) || 0), 0) : Number(d.price) || 0);
-    const buyerName = () => (d.buyerUser ? d.buyerUser.name : d.buyer.replace(/^@/, '')) || 'the buyer';
+    const buyerName = () => (d.buyerUser ? d.buyerUser.name : '') || 'the buyer';
 
     const shell = (title, sub, body, cta = 'Continue') => `<div class="narrow wizard">
       <button type="button" class="back back-btn" id="wback">${UI.icons.back}${step ? 'Back' : 'Cancel'}</button>
@@ -1097,31 +1097,6 @@
         <button class="btn btn-volt btn-block" type="submit">${cta}</button></form></div>`;
 
     const steps = [
-      // 1. Who is buying?
-      {
-        draw: () => shell('Who is buying?', 'Enter their PayDuo account number. Not on PayDuo yet? Type their name, and you\u2019ll get a link to send them.', `
-          <div class="wz-art">${UI.art.person({ size: 7 })}</div>
-          <label class="field"><span>Buyer</span><input class="input" name="buyer" value="${esc(d.buyer)}" placeholder="Account number or name" autocomplete="off" autofocus /></label>
-          <div id="bcard">${buyerCard()}</div>`),
-        wire: (f) => {
-          let t;
-          f.buyer.addEventListener('input', () => {
-            d.buyer = f.buyer.value.trim();
-            d.buyerUser = null;
-            clearTimeout(t);
-            t = setTimeout(lookup, 350);
-            $('#bcard').innerHTML = buyerCard();
-          });
-          const lookup = async () => {
-            const v = d.buyer;
-            if (!v) return;
-            try { d.buyerUser = await api('GET', '/api/users/' + encodeURIComponent(v)); } catch { d.buyerUser = null; }
-            if (v === d.buyer) $('#bcard').innerHTML = buyerCard();
-          };
-          if (d.buyer && !d.buyerUser) lookup();
-        },
-        check: () => (!d.buyer ? 'Enter who is buying.' : /^[\d\s]+$/.test(d.buyer) && !d.buyerUser ? 'No PayDuo account has this number.' : ''),
-      },
       // 2. What are you selling?
       {
         draw: () => shell('What are you selling?', '', `
@@ -1147,7 +1122,7 @@
           const now = (p * d.dep) / 100;
           const opts = [
             { t: 'escrow', ico: UI.icons.lock, name: 'Pay in full, held safely', tag: 'Most popular',
-              say: `${esc(buyerName())} pays ${money(p)}. PayDuo holds it until they confirm it arrived, then it\u2019s yours.` },
+              say: `${esc(buyerName().replace(/^the/, 'The'))} pays ${money(p)}. PayDuo holds it until they confirm it arrived, then it\u2019s yours.` },
             { t: 'deposit_balance', ico: UI.icons.split, name: 'Part now, rest on delivery', tag: 'Custom orders',
               say: `You get ${money(now)} now. The other ${money(p - now)} is held until delivery.`,
               extra: `<div class="chips-pick" role="radiogroup" aria-label="Paid now">${[30, 50, 70].map((v) => `<button type="button" role="radio" data-dep="${v}" aria-checked="${d.dep === v}">${v}% now</button>`).join('')}</div>` },
@@ -1195,9 +1170,8 @@
           const p = total();
           const how = { escrow: 'Pay in full, held safely', deposit_balance: `${d.dep}% now, rest on delivery`, milestones: `${d.stages.length} stages` }[d.type];
           const nowAmt = d.type === 'deposit_balance' ? (p * d.dep) / 100 : 0;
-          return shell('Check and send', '', `
+          return shell('Check and create', 'You\u2019ll get a payment link and QR code to send your buyer. Whoever pays with it becomes the buyer.', `
             <div class="receipt">
-              <div class="receipt-top"><span class="avatar">${esc(initials(buyerName()))}</span><div><b>${esc(buyerName())}</b><span class="muted small">${d.buyerUser ? acct(d.buyerUser.accountNo) + ' \u00b7 PayDuo' : 'Will get a link from you'}</span></div></div>
               <dl>
                 <div><dt>${d.kind === 'goods' ? 'Item' : 'Service'}</dt><dd>${esc(d.title)}</dd></div>
                 <div><dt>Price</dt><dd>${money(p)}</dd></div>
@@ -1208,20 +1182,64 @@
               </dl>
             </div>
             <label class="switch-row"><span><b>Keep 10% aside for disputes</b><span class="muted small">If something goes wrong, a reviewer can split the money fairly.</span></span>
-              <input type="checkbox" name="hold" ${d.hold ? 'checked' : ''} /><span class="switch" aria-hidden="true"></span></label>`, `Send to ${esc(buyerName())}`);
+              <input type="checkbox" name="hold" ${d.hold ? 'checked' : ''} /><span class="switch" aria-hidden="true"></span></label>
+            <details class="more" ${d.buyer ? 'open' : ''}><summary>Already know the buyer's PayDuo account? <span class="muted">(optional)</span></summary>
+              <div class="form" style="margin-top:12px">
+                <label class="field"><span>Buyer's account number</span><input class="input input-acct num" name="buyer" value="${esc(d.buyer)}" placeholder="000 000 0000" inputmode="numeric" autocomplete="off" /></label>
+                <div id="bcard">${buyerCard()}</div>
+                <p class="muted small">The deal will also appear in their PayDuo app.</p>
+              </div></details>`, d.buyerUser ? `Create and send to ${esc(d.buyerUser.name)}` : 'Create payment link');
         },
-        wire: (f) => f.hold.addEventListener('change', () => (d.hold = f.hold.checked)),
+        wire: (f) => {
+          f.hold.addEventListener('change', () => (d.hold = f.hold.checked));
+          let t;
+          const lookup = async () => {
+            const v = d.buyer.replace(/\D/g, '');
+            if (v.length !== 10) return;
+            try { d.buyerUser = await api('GET', '/api/users/' + v); } catch { d.buyerUser = null; }
+            $('#bcard').innerHTML = buyerCard();
+            f.querySelector('[type=submit]').textContent = d.buyerUser ? `Create and send to ${d.buyerUser.name}` : 'Create payment link';
+          };
+          f.buyer.addEventListener('input', () => {
+            const dg = f.buyer.value.replace(/\D/g, '').slice(0, 10);
+            f.buyer.value = dg.length === 10 ? acct(dg) : dg;
+            d.buyer = dg;
+            d.buyerUser = null;
+            $('#bcard').innerHTML = buyerCard();
+            f.querySelector('[type=submit]').textContent = 'Create payment link';
+            clearTimeout(t);
+            t = setTimeout(lookup, 300);
+          });
+        },
+        check: () => (d.buyer && !d.buyerUser ? 'No PayDuo account has this number. Clear it to create a link anyone can pay.' : ''),
         submit: async () => {
           const body = {
-            type: d.type, title: d.title, description: d.desc, kind: d.kind,
-            holdbackPercent: d.hold ? 10 : 0, buyerHandle: d.buyerUser ? d.buyerUser.handle : d.buyer, buyerName: d.buyerUser ? d.buyerUser.name : d.buyer.replace(/^@/, ''),
+            type: d.type, title: d.title, description: d.desc, kind: d.kind, payNow: true,
+            holdbackPercent: d.hold ? 10 : 0,
+            ...(d.buyerUser ? { buyerHandle: d.buyerUser.handle, buyerName: d.buyerUser.name } : { buyerName: 'Buyer' }),
           };
           if (d.type === 'milestones') body.stages = d.stages.map((s) => ({ title: String(s.title).trim(), amountCkb: ck(s.amountCkb) }));
           else body.priceCkb = ck(d.price);
           if (d.type === 'deposit_balance') body.depositPercent = d.dep;
           const r = await api('POST', '/api/orders', body);
-          UI.sound.success();
-          go(`/o/${r.order.id}?key=${encodeURIComponent(r.sellerKey)}&new=1`);
+          const o = await api('GET', `/api/orders/${r.order.id}`, undefined, { key: r.sellerKey });
+          store.set('key.' + r.order.id, r.sellerKey);
+          const link = `${location.origin}/o/${r.order.id}?key=${encodeURIComponent(o.buyerKey)}`;
+          const dealUrl = `/o/${r.order.id}?key=${encodeURIComponent(r.sellerKey)}`;
+          view.innerHTML = `<div class="narrow share-done">
+            <div class="done"><div class="done-ring">${UI.art.check({ size: 5 })}</div>
+              <h1>Payment link ready</h1>
+              <p class="muted">${d.buyerUser ? `${esc(d.buyerUser.name)} can see it in their PayDuo app. You can also send them the link.` : 'Send it to your buyer. Their money stays locked until they get what they paid for.'}</p></div>
+            <div class="acct-card">
+              <p class="muted small">${esc(d.title)}</p>
+              <p class="acct-big num">${dollars(total())}</p>
+              <div class="qr"><img src="${API}/api/qr?text=${encodeURIComponent(link)}" alt="QR code of the payment link" width="200" height="200"></div>
+              <p class="muted small">For face-to-face: the buyer scans this with their phone camera.</p>
+              <div class="btn-row"><button class="btn btn-volt" id="cplink">Copy link</button>
+              <a class="btn btn-ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Pay for "${d.title}" (${dollars(total())}) safely on PayDuo. Your money is held until you receive it: ${link}`)}">Share on WhatsApp</a></div>
+            </div>
+            <a class="btn btn-ghost btn-block" href="${dealUrl}" data-link style="margin-top:14px">View deal</a></div>`;
+          $('#cplink').addEventListener('click', () => copy(link, 'Payment link copied'));
         },
       },
     ];
@@ -1348,7 +1366,7 @@
       const html = `<div class="narrow">${role === 'reviewer' ? back('/review', 'All disputes') : state.walletKey ? back('/deals', 'Deals') : ''}
           <div class="deal-head">
             <h1>${esc(o.title)}</h1>
-            <p class="muted">${role === 'seller' ? `To ${esc(o.buyerName)}` : role === 'buyer' ? `From ${esc(o.sellerName)}` : `${esc(o.sellerName)} to ${esc(o.buyerName)}`}</p>
+            <p class="muted">${role === 'seller' ? (o.buyerWalletId ? `To ${esc(o.buyerName)}` : 'No buyer yet: anyone with the link can pay') : role === 'buyer' ? `From ${esc(o.sellerName)}` : `${esc(o.sellerName)} to ${esc(o.buyerName)}`}</p>
             <p class="deal-price"><span class="num">${fmt(o.priceCkb)}</span> <span class="unit">CKB</span></p>
             ${usd(o.priceCkb) ? `<p class="muted">About ${usd(o.priceCkb)}</p>` : ''}
             <div class="split" role="img" aria-label="Payment progress: green is paid, striped is locked">${parts.map((p) => `<i class="${p.cls}" style="flex:${p.amt}"></i>`).join('')}</div>
