@@ -66,6 +66,7 @@ class FiberClient {
       currency,
       description,
       expiry: secondsToHex(expirySeconds),
+      allow_trampoline_routing: true,
     });
   }
 
@@ -80,6 +81,8 @@ class FiberClient {
       final_expiry_delta: msToHex(lockSeconds * 1000),
       payment_hash: paymentHash,
       hash_algorithm: 'sha256',
+      // Lets payers add route hints through the hub (wallet channels with the hub are private).
+      allow_trampoline_routing: true,
     });
   }
 
