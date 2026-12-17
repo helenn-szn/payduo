@@ -216,6 +216,7 @@ function createApp(config) {
     return {
       ...publicView(order, role),
       ...(role === 'seller' ? { buyerKey: order.keys.buyer } : {}),
+      sellerDevices: ((store.data.deviceKeys || {})[order.sellerWalletId] || []).map((k) => ({ id: k.id, pub: k.pub })),
       terms: { shipDays: days(t.shipDeadlineSeconds), workDays: days(t.workDeadlineSeconds), checkDays: days(t.checkWindowSeconds) },
       seller: {
         accountNo: sw && sw.accountNo ? sw.accountNo : null,
@@ -295,7 +296,7 @@ function createApp(config) {
   app.post('/api/orders/:id/stages/:i/request', act(['seller'], (req) => engine.requestStage(req.params.id, req.params.i)));
   const payStage = act(['buyer'], (req) => {
     needPin(req, payerOf(req, store.getOrder(req.params.id)));
-    return engine.payStage(req.params.id, req.params.i, (optionalWallet(req) || {}).id, (req.body || {}).agreementHash);
+    return engine.payStage(req.params.id, req.params.i, (optionalWallet(req) || {}).id, (req.body || {}).agreementHash, (req.body || {}).custody);
   });
   app.post('/api/orders/:id/stages/:i/pay', payStage);
   app.post('/api/orders/:id/stages/:i/pay-demo', payStage); // old name
@@ -305,8 +306,9 @@ function createApp(config) {
   app.post('/api/orders/:id/stages/:i/approve', act(['buyer'], (req) => {
     const o = store.getOrder(req.params.id);
     if (o.buyerWalletId) needPin(req, o.buyerWalletId); // releasing money is final: ask for the buyer's PIN
-    return engine.approve(req.params.id, req.params.i);
+    return engine.approve(req.params.id, req.params.i, (req.body || {}).preimages);
   }));
+  app.post('/api/orders/:id/stages/:i/seller-share', act(['seller'], (req) => engine.sellerShare(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/problem', act(['buyer'], (req) => engine.openProblem(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/respond', act(['seller'], (req) => engine.respond(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/resolve', act(['reviewer'], (req) => {
@@ -436,6 +438,7 @@ function createApp(config) {
           settledAt: l.settledAt || null, cancelledAt: l.cancelledAt || null,
           settleMs: l.settleMs ?? null, cancelMs: l.cancelMs ?? null,
           channels: l.channels || null,
+          custody: l.custody === 'split' ? 'split' : 'server', sellerShareCheckedAt: l.claimableAt || null,
           at: l.settledAt || l.cancelledAt || l.receivedAt || st.lockedAt || st.requestedAt,
         });
       }
@@ -480,6 +483,19 @@ function createApp(config) {
     const w = registry.find(req.params.handle);
     if (!w) throw httpError(404, 'No PayDuo user with that username.');
     return publicWallet(w);
+  }));
+
+  // A seller's devices: public keys the buyer's device encrypts the seller's share to.
+  app.post('/api/wallet/device-key', route(async (req) => {
+    const me = needWallet(req);
+    const { id: devId, pub } = req.body || {};
+    if (!/^[A-Za-z0-9_-]{8,40}$/.test(String(devId || '')) || !/^[A-Za-z0-9+/=_-]{60,200}$/.test(String(pub || ''))) throw httpError(400, 'Not a device key.');
+    store.data.deviceKeys = store.data.deviceKeys || {};
+    const list = (store.data.deviceKeys[me.id] || []).filter((k) => k.id !== devId);
+    list.unshift({ id: devId, pub, at: Date.now() });
+    store.data.deviceKeys[me.id] = list.slice(0, 5);
+    store.save();
+    return { ok: true, devices: store.data.deviceKeys[me.id].length };
   }));
 
   app.get('/api/wallet', route(async (req) => {

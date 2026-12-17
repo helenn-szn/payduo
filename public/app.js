@@ -383,6 +383,7 @@
   }
 
   async function render() {
+    if (state.walletKey && state.me && !sessionStorage.getItem('pd.dkTried')) { sessionStorage.setItem('pd.dkTried', '1'); setTimeout(() => deviceKey().catch(() => sessionStorage.removeItem('pd.dkTried')), 300); }
     clearTimers();
     const path = location.pathname;
     const loggedIn = Boolean(state.walletKey);
@@ -995,12 +996,12 @@
       </dl>
 
       <section class="land-sec"><h2>How a lock works</h2>
-        <p>Every deal payment is a Fiber <b>hold invoice</b>. The money leaves the buyer, but the seller can't take it until PayDuo reveals a secret, and PayDuo only does that when the buyer releases.</p>
+        <p>Every deal payment is a Fiber <b>hold invoice</b>. The money leaves the buyer, but nobody can take it without the secret behind its payment hash. PayDuo holds only one of three shares of that secret, so <b>PayDuo alone can refund, but never pay out</b>.</p>
         <ol class="hold-flow">
-          <li><b>Lock created</b><code>new_invoice</code><span>The seller's node makes an invoice with only the secret's fingerprint (payment hash). The engine keeps the secret, encrypted.</span></li>
+          <li><b>Lock created</b><code>new_invoice</code><span>The buyer's device makes the secret and splits it into 3 shares (any 2 rebuild it): one stays with the buyer, one goes to PayDuo, one is encrypted for the seller's device. The seller's node makes an invoice from the payment hash only.</span></li>
           <li><b>Buyer pays</b><code>send_payment</code><span>The payment travels to the seller's node and stops there, held. Status: <i>Received</i>.</span></li>
-          <li class="ok"><b>Release</b><code>settle_invoice</code><span>Buyer confirms → the secret is handed over → the seller is paid. Final.</span></li>
-          <li class="refund"><b>Or refund</b><code>cancel_invoice</code><span>Deadline missed, deal cancelled, or reviewer decides → the held payment unwinds to the buyer.</span></li>
+          <li class="ok"><b>Release</b><code>settle_invoice</code><span>The buyer reveals the secret, or (after proven delivery and a quiet check window, or a reviewer's decision) the seller's share + PayDuo's share rebuild it. Final.</span></li>
+          <li class="refund"><b>Or refund</b><code>cancel_invoice</code><span>Deadline missed, deal cancelled, reviewer decides, or nobody can open the lock in time → the held payment unwinds to the buyer. No secret needed.</span></li>
         </ol>
       </section>
 
@@ -1015,15 +1016,15 @@
         return `<section class="land-sec chainview"><h2>Deal ${esc(mine.slice(0, 6))}, end to end</h2>
           <ol class="e2e">
             <li class="${d.agreement ? 'ok' : ''}"><b>Agreement</b><span>${d.agreement ? `Fingerprint ${short(d.agreement)} ${d.agreementIntact ? '\u2713 terms unchanged' : '\u2715 terms changed'}` : 'Made before agreements were fingerprinted'}</span><span class="muted small">${d.sellerAgreed ? 'Seller agreed' : ''}${d.buyerAgreed ? ' \u00b7 buyer agreed' : ''}</span></li>
-            ${ls.map((l) => `<li class="ok"><b>${l.kind === 'deposit' ? 'Deposit' : 'Hold invoice'}</b><span>${short(l.paymentHash)} \u00b7 ${esc(l.amountCkb)} CKB</span><span class="muted small">${label(l)}${l.preimage ? ` \u00b7 <button class="link-btn small" data-chk="${esc(l.paymentHash)}" data-pre="${esc(l.preimage)}">check the secret</button>` : ''}</span>${chanTable(l)}</li>`).join('')}
+            ${ls.map((l) => `<li class="ok"><b>${l.kind === 'deposit' ? 'Deposit' : 'Hold invoice'}</b><span>${short(l.paymentHash)} \u00b7 ${esc(l.amountCkb)} CKB</span><span class="muted small">${label(l)} \u00b7 ${l.custody === 'split' ? `secret made on the buyer\u2019s device, split 2-of-3${l.sellerShareCheckedAt ? ' \u00b7 seller\u2019s share checked' : ''}` : 'secret made and kept by PayDuo'}${l.preimage ? ` \u00b7 <button class="link-btn small" data-chk="${esc(l.paymentHash)}" data-pre="${esc(l.preimage)}">check the secret</button>` : ''}</span>${chanTable(l)}</li>`).join('')}
             ${(d.decisions || []).map((x) => `<li><b>Decision</b><span>${esc(x.reviewer || 'Reviewer')} \u2192 ${esc(x.outcome)}</span></li>`).join('')}
             <li class="${d.recordOk ? 'ok' : 'bad'}"><b>Deal record</b><span>${d.recordEntries} entries ${d.recordOk ? '\u2713 every seal checks out' : '\u2715 broken'}</span><span class="muted small">Latest seal ${d.recordSeal ? short(d.recordSeal) : '\u2014'}</span></li>
           </ol></section>`;
       })() : ''}
       <section class="land-sec"><h2>Latest locked payments</h2>
         ${mine ? `<p>Your deal <b class="num">${esc(mine)}</b> is highlighted.</p>` : '<p>Each row is one Fiber invoice, with the calls that moved it and how long they took.</p>'}
-        <div class="ptable-wrap"><table class="ptable"><thead><tr><th>Deal</th><th>Status</th><th>Amount</th><th>Payment hash</th><th>What happened</th></tr></thead><tbody>
-        ${(p.recent || []).map((l) => `<tr class="${mine && l.deal === mine.slice(0, 6) ? 'mine' : ''}"><td class="num">${esc(l.deal)}</td><td>${label(l)}</td><td class="num">${esc(l.amountCkb)} CKB</td><td>${short(l.paymentHash)}</td><td>${timeline(l)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No locked payments yet</td></tr>'}
+        <div class="ptable-wrap"><table class="ptable"><thead><tr><th>Deal</th><th>Status</th><th>Amount</th><th>Secret held by</th><th>Payment hash</th><th>What happened</th></tr></thead><tbody>
+        ${(p.recent || []).map((l) => `<tr class="${mine && l.deal === mine.slice(0, 6) ? 'mine' : ''}"><td class="num">${esc(l.deal)}</td><td>${label(l)}</td><td class="num">${esc(l.amountCkb)} CKB</td><td class="small">${l.kind === 'deposit' ? '\u2014' : l.custody === 'split' ? '<b class="real">Buyer\u2019s device</b> (2-of-3)' : 'PayDuo'}</td><td>${short(l.paymentHash)}</td><td>${timeline(l)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No locked payments yet</td></tr>'}
         </tbody></table></div>
       </section>
 
@@ -2070,8 +2071,8 @@
       o.stages.forEach((st, i) => {
         const nm = o.stages.length > 1 ? `Stage ${i + 1} (${esc(st.title)})` : dep > 0 ? 'The balance' : 'The full price';
         rows.push([`Seller asks for ${nm.toLowerCase().startsWith('stage') ? nm : nm.toLowerCase()} and the buyer pays`, `${pct(st.amountCkb)} locked in a hold invoice`, `${SELLER} asks · ${BUYER} pays`]);
-        rows.push([goods ? 'Buyer confirms the item arrived as described' : `Buyer approves ${o.stages.length > 1 ? esc(st.title) : 'the work'}`, `Release ${pct(st.amountCkb)} to the seller`, BUYER]);
-        rows.push([`${goods ? 'Delivery proven' : 'Work delivered'}, then ${t.checkDays} day${t.checkDays === 1 ? '' : 's'} with no problem raised`, `Release ${pct(st.amountCkb)} to the seller`, AUTO + ' timer']);
+        rows.push([goods ? 'Buyer confirms the item arrived as described' : `Buyer approves ${o.stages.length > 1 ? esc(st.title) : 'the work'}`, `Release ${pct(st.amountCkb)} to the seller`, `${BUYER} reveals the secret from their device`]);
+        rows.push([`${goods ? 'Delivery proven' : 'Work delivered'}, then ${t.checkDays} day${t.checkDays === 1 ? '' : 's'} with no problem raised`, `Release ${pct(st.amountCkb)} to the seller`, `${AUTO} timer, using the seller\u2019s share + PayDuo\u2019s`]);
         rows.push([`Nothing ${goods ? 'shipped' : 'delivered'} within ${goods ? t.shipDays : t.workDays} day${(goods ? t.shipDays : t.workDays) === 1 ? '' : 's'} of locking`, `Refund ${pct(st.amountCkb)} to the buyer`, AUTO + ' timer']);
       });
       rows.push(['Buyer reports a problem, with evidence', 'Freeze only that stage\u2019s locked money', `${BUYER} reports · ${AUTO} freeze`]);
@@ -2254,7 +2255,10 @@
           toast('Tick "I agree to these terms" first.', true);
           return;
         }
-        const payNow = () => withPin(`Pay for ${order.title}`, (pin) => run(b, () => api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, { agreementHash }, { ...k, pin }), i == null ? 'Deposit paid' : 'Paid and locked', true));
+        const payNow = () => withPin(`Pay for ${order.title}`, (pin) => run(b, async () => {
+          const custody = i == null ? undefined : await buyerCustody(order, i).catch(() => undefined);
+          return api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, { agreementHash, custody }, { ...k, pin });
+        }, i == null ? 'Deposit paid' : 'Paid and locked', true));
         if (a === 'pay') return payNow();
         if (a === 'paybank') return busy(b, () => bankSheet(Number(b.dataset.amt), order.title, payNow));
         if (a === 'accept') return run(b, () => api('POST', `${base}/accept`, { agreementHash }, k), 'Deal accepted. The buyer can pay now.');
@@ -2265,7 +2269,7 @@
         if (a === 'request') return run(b, () => api('POST', `${base}/stages/${i}/request`, undefined, k), 'Payment requested from the buyer');
         if (a === 'approve') {
           if (!confirm('Release the payment to the seller? This is final.')) return;
-          return withPin(`Release the payment for ${order.title}`, (pin) => run(b, () => api('POST', `${base}/stages/${i}/approve`, undefined, { ...k, pin }), 'Payment released', true));
+          return withPin(`Release the payment for ${order.title}`, (pin) => run(b, () => api('POST', `${base}/stages/${i}/approve`, { preimages: buyerPreimages(order.stages[Number(i)]) }, { ...k, pin }), 'Payment released', true));
         }
         if (a === 'cancel') {
           if (!confirm('Cancel this deal? Any deposit already paid stays with the seller.')) return;
@@ -2286,8 +2290,9 @@
           const evidence = await uploadFiles(id, key, fm.files);
           const text = fm.text ? fm.text.value.trim() : undefined;
           const proof = fm.proof ? fm.proof.value.trim() : undefined;
+          const shares = ['ship', 'delivered', 'submit'].includes(name) ? await sellerShares(order.stages[Number(i)]).catch(() => undefined) : undefined;
           const map = {
-            ship: ['ship', { proof, evidence }], delivered: ['delivered', { proof, evidence }], submit: ['submit', { proof, evidence }],
+            ship: ['ship', { proof, evidence, sellerShares: shares }], delivered: ['delivered', { proof, evidence, sellerShares: shares }], submit: ['submit', { proof, evidence, sellerShares: shares }],
             problem: ['problem', { reason: text, evidence }], respond: ['respond', { response: text, evidence }],
           };
           const [path, body] = map[name];
@@ -2299,6 +2304,13 @@
     const tickClocks = () => $$('[data-until]').forEach((c) => (c.textContent = left(Number(c.dataset.until))));
 
     draw();
+    if (state.walletKey) deviceKey().catch(() => {});
+    if (role === 'seller') {
+      for (const st of order.stages) {
+        if (!['shipped', 'delivered', 'submitted', 'disputed'].includes(st.status)) continue;
+        sellerShares(st).then((sh) => sh && api('POST', `/api/orders/${id}/stages/${st.index}/seller-share`, { sellerShares: sh }, { key }).then(() => load()).then(draw)).catch(() => {});
+      }
+    }
     every(1000, tickClocks);
     every(4000, async () => {
       if (openForm || document.activeElement && document.activeElement.matches('input,textarea,select')) return;
@@ -2306,6 +2318,83 @@
       await load().catch(() => {});
       if (JSON.stringify(order) !== before) draw();
     });
+  }
+
+
+  // ---------- Split custody (buyer-made lock secrets) ----------
+  // Each device that sells has an ECDH key pair; buyers encrypt the seller's share to it.
+  const b64 = (u8) => btoa(String.fromCharCode(...new Uint8Array(u8)));
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const SH = window.PD_SHAMIR;
+  async function deviceKey() {
+    if (!state.me || !window.crypto || !crypto.subtle) return null;
+    const name = `dk.${state.me.id}`;
+    let k = JSON.parse(store.get(name) || 'null');
+    if (!k) {
+      const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+      k = { id: 'dev-' + Math.random().toString(36).slice(2, 12), pub: b64(await crypto.subtle.exportKey('raw', pair.publicKey)), priv: await crypto.subtle.exportKey('jwk', pair.privateKey) };
+      store.set(name, JSON.stringify(k));
+    }
+    if (!sessionStorage.getItem(`pd.dkSent.${k.id}`)) {
+      try { await api('POST', '/api/wallet/device-key', { id: k.id, pub: k.pub }, { quiet401: true }); sessionStorage.setItem(`pd.dkSent.${k.id}`, '1'); } catch { /* try again later */ }
+    }
+    return k;
+  }
+  async function aesFrom(bits) {
+    return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', bits), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  }
+  async function sealFor(pubB64, hexText) {
+    const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const pub = await crypto.subtle.importKey('raw', unb64(pubB64), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const key = await aesFrom(await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, eph.privateKey, 256));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(hexText));
+    return { epk: b64(await crypto.subtle.exportKey('raw', eph.publicKey)), iv: b64(iv), ct: b64(ct) };
+  }
+  async function openSealed(dk, box) {
+    const priv = await crypto.subtle.importKey('jwk', dk.priv, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    const epk = await crypto.subtle.importKey('raw', unb64(box.epk), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const key = await aesFrom(await crypto.subtle.deriveBits({ name: 'ECDH', public: epk }, priv, 256));
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct)));
+  }
+  // Buyer: make each lock's secret here, split it 2-of-3, keep the secret and share 1 on this device.
+  async function buyerCustody(order, i) {
+    const st = order.stages[Number(i)];
+    if (!SH || !crypto.subtle || !(order.sellerDevices || []).length || !st) return undefined;
+    const locks = [];
+    for (const l of st.locks.filter((x) => x.status === 'Open')) {
+      const P = crypto.getRandomValues(new Uint8Array(32));
+      const preimage = SH.toHex(P);
+      const paymentHash = '0x' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', P))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      const [s1, s2, s3] = SH.split(P, (n) => crypto.getRandomValues(new Uint8Array(n)));
+      const sellerShares = [];
+      for (const d of order.sellerDevices.slice(0, 5)) sellerShares.push({ device: d.id, ...(await sealFor(d.pub, s3)) });
+      store.set(`lk.${paymentHash}`, JSON.stringify({ preimage, s1, order: order.id }));
+      locks.push({ label: l.label, paymentHash, payduoShare: s2, sellerShares });
+    }
+    return locks.length ? { locks } : undefined;
+  }
+  // Seller: open this device's share of each split lock that isn't claimable yet.
+  async function sellerShares(st) {
+    const split = (st.locks || []).filter((l) => l.custody === 'split' && !l.claimableAt && l.status !== 'Paid');
+    if (!split.length) return undefined;
+    const dk = await deviceKey();
+    if (!dk) return undefined;
+    const out = {};
+    for (const l of split) {
+      const box = ((l.shares && l.shares.sellerEnc) || []).find((x) => x.device === dk.id);
+      if (box) { try { out[l.label] = await openSealed(dk, box); } catch { /* not ours */ } }
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+  // Buyer: the secrets this device made, to release.
+  function buyerPreimages(st) {
+    const out = {};
+    for (const l of st.locks || []) {
+      const k = JSON.parse(store.get(`lk.${l.paymentHash}`) || 'null');
+      if (k && k.preimage) out[l.label] = k.preimage;
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   // ---------- Profile and reputation ----------
@@ -2426,4 +2515,6 @@
   }
 
   render();
+  // Register this device so buyers can encrypt the seller's share of a lock secret to it.
+  if (state.walletKey && state.me) setTimeout(() => deviceKey().catch(() => {}), 1500);
 })();

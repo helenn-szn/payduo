@@ -67,6 +67,10 @@ function verifyChain(history) {
   return { ok: true, entries: history.length, unchained: legacy, head: prev };
 }
 
+const SHAMIR = require('../public/shamir.js');
+const HEX32 = /^0x[0-9a-f]{64}$/i;
+const hashOf = (preimageHex) => '0x' + crypto.createHash('sha256').update(Buffer.from(preimageHex.slice(2), 'hex')).digest('hex');
+
 function newSecret() {
   const preimage = '0x' + crypto.randomBytes(32).toString('hex');
   const hash = '0x' + crypto.createHash('sha256').update(Buffer.from(preimage.slice(2), 'hex')).digest('hex');
@@ -165,6 +169,73 @@ class Engine {
   async snapBoth(order) {
     const [buyer, seller] = await Promise.all([this.channelSnap(order.buyerWalletId), this.channelSnap(order.sellerWalletId)]);
     return { buyer, seller };
+  }
+
+
+  // ---------- Split custody: the buyer's device makes each lock's secret ----------
+  // The buyer sends only the payment hash, PayDuo's share (s2) and the seller's share (s3) encrypted
+  // to the seller's devices. PayDuo replaces its own invoice with one locked to the buyer's hash.
+  // PayDuo alone (one share) cannot release; it can only refund (cancel needs no secret).
+  async useBuyerSecrets(order, st, given) {
+    const t = this.t();
+    for (const lock of st.locks) {
+      if (lock.status !== 'Open') continue;
+      const g = given.find((x) => x && x.label === lock.label);
+      if (!g) throw httpError(400, `Missing the lock secret for "${lock.label}".`);
+      if (!HEX32.test(String(g.paymentHash || '')) || !HEX32.test(String(g.payduoShare || ''))) throw httpError(400, 'The lock secret parts are not valid.');
+      if (!Array.isArray(g.sellerShares) || !g.sellerShares.length) throw httpError(400, 'The seller\u2019s share is missing.');
+      await this.node(order).cancelInvoice(lock.paymentHash).catch(() => {});
+      const inv = await this.node(order).newHoldInvoice({
+        amountCkb: lock.amountCkb,
+        description: `PayDuo ${order.title}: ${st.title}${lock.label === 'holdback' ? ' (holdback)' : ''}`,
+        currency: this.config.currency,
+        expirySeconds: t.invoiceExpirySeconds,
+        lockSeconds: t.lockSeconds,
+        paymentHash: g.paymentHash,
+      });
+      Object.assign(lock, {
+        paymentHash: g.paymentHash,
+        invoiceAddress: inv.invoice_address,
+        preimage: null,
+        custody: 'split',
+        shares: { payduo: g.payduoShare, sellerEnc: g.sellerShares.slice(0, 5).map((x) => ({ device: String(x.device || ''), epk: String(x.epk || ''), iv: String(x.iv || ''), ct: String(x.ct || '') })) },
+        createdAt: now(),
+      });
+    }
+    this.log(order, 'custody', `The buyer\u2019s device made the lock secret for "${st.title}" and split it 2-of-3: buyer, PayDuo, seller. PayDuo holds one share and cannot release on its own.`, st.index, { custody: 'split-2-of-3', paymentHashes: st.locks.map((l) => l.paymentHash) });
+  }
+
+  // The seller's device opens its share when shipping or delivering; with PayDuo's share it rebuilds
+  // the secret. Checked against the payment hash, so a bad lock is caught before the seller ships.
+  addSellerShares(order, st, shares) {
+    const split = st.locks.filter((l) => l.custody === 'split' && !l.preimage);
+    if (!split.length) return null;
+    const got = [];
+    for (const l of split) {
+      const s3 = shares && shares[l.label];
+      if (!s3) continue;
+      let p;
+      try { p = SHAMIR.combine(2, l.shares.payduo, 3, s3); } catch { throw httpError(400, 'Your share could not be read.'); }
+      if (hashOf(p) !== l.paymentHash) throw httpError(409, 'This lock\u2019s secret parts don\u2019t match its payment. Don\u2019t ship: report it to PayDuo, and the buyer will be refunded when the lock ends.');
+      l.preimage = p;
+      l.claimableAt = now();
+      got.push(l.label);
+    }
+    return got.length ? got : null;
+  }
+
+  async sellerShare(id, i, { sellerShares }) {
+    return this.withOrder(id, async (order) => {
+      const st = this.stage(order, i);
+      if (!STAGE_MONEY_LOCKED.has(st.status)) throw httpError(409, 'There is no locked payment here.');
+      const got = this.addSellerShares(order, st, sellerShares);
+      if (got) this.log(order, 'seller_share', 'The seller\u2019s device added its share; the lock can now be released to the seller when the rules allow.', st.index, { custody: 'split-2-of-3', checked: got });
+    });
+  }
+
+  // Can PayDuo settle every lock of this stage now? (Split locks need the secret rebuilt first.)
+  canSettle(st) {
+    return st.locks.every((l) => l.status === 'Paid' || l.preimage);
   }
 
   stage(order, i) {
@@ -473,12 +544,13 @@ class Engine {
     });
   }
 
-  async payStage(id, i, walletId, agreementHash) {
+  async payStage(id, i, walletId, agreementHash, custody) {
     return this.withOrder(id, async (order) => {
       const st = this.stage(order, i);
       if (st.status !== 'awaiting_payment') throw httpError(409, 'This stage is not waiting to be paid.');
       this.agreeTo(order, 'buyer', agreementHash);
       const wallet = this.payer(order, walletId);
+      if (custody && Array.isArray(custody.locks)) await this.useBuyerSecrets(order, st, custody.locks);
       const before = await this.snapBoth(order);
       for (const lock of st.locks) lock.channels = { beforePay: before };
       for (const lock of st.locks) {
@@ -541,21 +613,23 @@ class Engine {
 
   // ---------- Seller delivers ----------
 
-  async ship(id, i, { proof, evidence }) {
+  async ship(id, i, { proof, evidence, sellerShares }) {
     return this.withOrder(id, async (order) => {
       if (order.kind !== 'goods') throw httpError(409, 'Use "submit" for services.');
       const st = this.stage(order, i);
       if (st.status !== 'locked') throw httpError(409, 'Ship only after the payment is locked.');
       if (!String(proof || '').trim()) throw httpError(400, 'Add a tracking number or shipping proof.');
+      const claim = this.addSellerShares(order, st, sellerShares);
       st.shipping = { proof: String(proof).trim(), evidence: cleanEvidence(evidence), at: now() };
       st.status = 'shipped';
-      this.log(order, 'shipped', `Seller says it was sent. Proof: ${st.shipping.proof}`, st.index, { kind: 'submitted', proof: st.shipping.proof, evidence: this.evidenceHashes(order, st.shipping.evidence) });
+      this.log(order, 'shipped', `Seller says it was sent. Proof: ${st.shipping.proof}`, st.index, { kind: 'submitted', proof: st.shipping.proof, evidence: this.evidenceHashes(order, st.shipping.evidence), sellerShareChecked: claim || undefined });
     });
   }
 
-  async markDelivered(id, i, { proof, evidence }) {
+  async markDelivered(id, i, { proof, evidence, sellerShares }) {
     return this.withOrder(id, async (order) => {
       const st = this.stage(order, i);
+      this.addSellerShares(order, st, sellerShares);
       if (st.status !== 'shipped') throw httpError(409, 'The item has not been shipped.');
       st.delivery = { proof: String(proof || 'Tracking shows delivered').trim(), evidence: cleanEvidence(evidence), at: now() };
       st.releaseAt = Math.min(now() + this.t().checkWindowSeconds * 1000, st.actBy);
@@ -564,25 +638,34 @@ class Engine {
     });
   }
 
-  async submitWork(id, i, { proof, evidence }) {
+  async submitWork(id, i, { proof, evidence, sellerShares }) {
     return this.withOrder(id, async (order) => {
       if (order.kind !== 'service') throw httpError(409, 'Use "ship" for goods.');
       const st = this.stage(order, i);
       if (st.status !== 'locked') throw httpError(409, 'Submit work only after the payment is locked.');
       if (!String(proof || '').trim()) throw httpError(400, 'Describe or link the work you delivered.');
+      const claim = this.addSellerShares(order, st, sellerShares);
       st.submission = { proof: String(proof).trim(), evidence: cleanEvidence(evidence), at: now() };
       st.releaseAt = Math.min(now() + this.t().checkWindowSeconds * 1000, st.actBy);
       st.status = 'submitted';
-      this.log(order, 'submitted', `Work delivered for "${st.title}". The buyer has a review window; silence releases the payment.`, st.index, { kind: 'submitted', proof: st.submission.proof, evidence: this.evidenceHashes(order, st.submission.evidence), releaseAt: st.releaseAt });
+      this.log(order, 'submitted', `Work delivered for "${st.title}". The buyer has a review window; silence releases the payment.`, st.index, { kind: 'submitted', proof: st.submission.proof, evidence: this.evidenceHashes(order, st.submission.evidence), releaseAt: st.releaseAt, sellerShareChecked: claim || undefined });
     });
   }
 
   // ---------- Buyer decides ----------
 
-  async approve(id, i) {
+  async approve(id, i, preimages) {
     return this.withOrder(id, async (order) => {
       const st = this.stage(order, i);
       if (!['shipped', 'delivered', 'submitted'].includes(st.status)) throw httpError(409, 'Nothing to approve yet.');
+      for (const l of st.locks) {
+        const p = preimages && preimages[l.label];
+        if (l.custody === 'split' && !l.preimage && p) {
+          if (!HEX32.test(p) || hashOf(p) !== l.paymentHash) throw httpError(400, 'That secret doesn\u2019t match the lock.');
+          l.preimage = p;
+        }
+      }
+      if (!this.canSettle(st)) throw httpError(409, 'This lock\u2019s secret was made on the device you paid from. Release it from that device, or wait for the seller to confirm delivery.');
       await this.release(order, st, order.kind === 'goods' ? 'Buyer confirmed: "I got it"' : 'Buyer approved the work');
     });
   }
@@ -627,6 +710,8 @@ class Engine {
       if (st.status !== 'disputed') throw httpError(409, 'There is no open dispute.');
       if (!['seller', 'buyer', 'split'].includes(outcome)) throw httpError(400, 'Outcome must be seller, buyer or split.');
       if (outcome === 'split' && st.locks.length < 2) throw httpError(409, 'This order has no holdback, so it cannot be split.');
+      const need = outcome === 'seller' ? st.locks : outcome === 'split' ? st.locks.filter((l) => l.label === 'main') : [];
+      if (need.some((l) => l.status !== 'Paid' && !l.preimage)) throw httpError(409, 'The seller hasn\u2019t added their share of the lock secret yet, so the money can\u2019t be released to them. Ask the seller to open the deal on their device.');
       st.dispute.resolvedAt = now();
       st.dispute.outcome = outcome;
       st.dispute.note = String(note || '').trim();
@@ -679,6 +764,7 @@ class Engine {
   // (for example, the call reached the node but the answer was lost) is recognised, not done twice.
   async settleLock(order, lock) {
     if (lock.status === 'Paid') return;
+    if (!lock.preimage) throw httpError(409, 'This lock can only be released with the buyer\u2019s secret, or the seller\u2019s share together with PayDuo\u2019s.');
     const t0 = Date.now();
     try {
       await this.node(order).settleInvoice(lock.paymentHash, lock.preimage);
@@ -772,13 +858,17 @@ class Engine {
         await this.refund(order, st, order.kind === 'goods' ? 'No shipping proof before the deadline' : 'No work delivered before the deadline');
       }
       // Delivered or submitted, and the buyer stayed silent: pay the seller.
-      else if ((st.status === 'delivered' || st.status === 'submitted') && n >= st.releaseAt) {
+      else if ((st.status === 'delivered' || st.status === 'submitted') && n >= st.releaseAt && this.canSettle(st)) {
         await this.release(order, st, 'Checking window ended with no problem reported');
       }
       // Shipped with proof, no problem raised, and the lock is about to run out: pay the seller
       // (an expired lock would refund the buyer, so PayDuo must act first).
-      else if (st.status === 'shipped' && n >= st.actBy) {
+      else if (st.status === 'shipped' && n >= st.actBy && this.canSettle(st)) {
         await this.release(order, st, 'Lock deadline reached after proven shipping with no problem reported');
+      }
+      // A split-custody lock nobody can open in time (no buyer release, no seller share): it refunds.
+      else if (STAGE_MONEY_LOCKED.has(st.status) && st.status !== 'disputed' && n >= st.actBy && !this.canSettle(st)) {
+        await this.refund(order, st, 'The lock ran out before the buyer released it or the seller added their share');
       }
       // A dispute still open as the lock runs out: the lock would refund the buyer anyway.
       else if (st.status === 'disputed' && n >= st.actBy) {
@@ -869,6 +959,7 @@ function publicView(order, role) {
     for (const l of st.locks) {
       // The secret is only revealed once the money has gone to the seller: then it is the receipt.
       if (l.status !== 'Paid') delete l.preimage;
+      if (l.shares) delete l.shares.payduo; // PayDuo's share never leaves the server
     }
   }
   o.viewerRole = role || null;

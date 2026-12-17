@@ -705,6 +705,74 @@ async function main() {
     assert.strictEqual(ch.held.seller.receivedHeldCkb - ch.after.seller.receivedHeldCkb, 200);
   });
 
+  // ---------------- split custody: the buyer's device makes the lock secret ----------------
+  const SH = require('../public/shamir.js');
+  const cr = require('crypto');
+  const buyerSecret = () => {
+    const P = cr.randomBytes(32);
+    const preimage = SH.toHex(P);
+    const paymentHash = '0x' + cr.createHash('sha256').update(P).digest('hex');
+    const [s1, s2, s3] = SH.split(P, (n) => cr.randomBytes(n));
+    return { preimage, paymentHash, s1, s2, s3 };
+  };
+  const splitLocked = async () => {
+    const c = await dress();
+    await ok('POST', `/api/orders/${c.order.id}/deposit/pay`, { key: c.buyerKey, wallet: W.ada });
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/request`, { key: c.sellerKey });
+    const sec = buyerSecret();
+    const custody = { locks: [{ label: 'main', paymentHash: sec.paymentHash, payduoShare: sec.s2, sellerShares: [{ device: 'dev-test-1', epk: 'x', iv: 'y', ct: 'opaque-to-payduo' }] }] };
+    const o = await ok('POST', `/api/orders/${c.order.id}/stages/0/pay`, { key: c.buyerKey, wallet: W.ada, body: { custody } });
+    return { c, sec, o };
+  };
+
+  await test('Split custody: the lock uses the buyer\u2019s hash; PayDuo keeps one share and never shows it', async () => {
+    const { c, sec, o } = await splitLocked();
+    assert.strictEqual(o.stages[0].status, 'locked');
+    const l = o.stages[0].locks[0];
+    assert.strictEqual(l.paymentHash, sec.paymentHash);
+    assert.strictEqual(l.custody, 'split');
+    assert.ok(!l.preimage && !(l.shares && l.shares.payduo));
+    const raw = engine.store.getOrder(c.order.id).stages[0].locks[0];
+    assert.strictEqual(raw.preimage, null); // the server does not know the secret
+  });
+
+  await test('Split custody: PayDuo alone cannot release; a wrong seller share is caught before shipping', async () => {
+    const { c, sec } = await splitLocked();
+    assert.strictEqual((await call('POST', `/api/orders/${c.order.id}/stages/0/ship`, { key: c.sellerKey, body: { proof: 'GIG 1', sellerShares: { main: sec.s1 } } })).status, 409);
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/ship`, { key: c.sellerKey, body: { proof: 'GIG 1' } });
+    assert.strictEqual((await call('POST', `/api/orders/${c.order.id}/stages/0/approve`, { key: c.buyerKey })).status, 409);
+  });
+
+  await test('Split custody: the buyer releases with their own secret', async () => {
+    const before = await balances();
+    const { c, sec } = await splitLocked();
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/ship`, { key: c.sellerKey, body: { proof: 'GIG 2' } });
+    const o = await ok('POST', `/api/orders/${c.order.id}/stages/0/approve`, { key: c.buyerKey, body: { preimages: { main: sec.preimage } } });
+    assert.strictEqual(o.stages[0].status, 'released');
+    assert.strictEqual((await balances()).seller_ckb - before.seller_ckb, 400);
+  });
+
+  await test('Split custody: seller share + PayDuo share release after a quiet check window', async () => {
+    const { c, sec } = await splitLocked();
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/ship`, { key: c.sellerKey, body: { proof: 'GIG 3', sellerShares: { main: sec.s3 } } });
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/delivered`, { key: c.sellerKey, body: { proof: 'Signed' } });
+    await sleep(2300);
+    await engine.tick();
+    const o = await get(c);
+    assert.strictEqual(o.stages[0].status, 'released');
+    assert.strictEqual(o.stages[0].locks[0].preimage, sec.preimage);
+  });
+
+  await test('Split custody: if nobody can open the lock in time, it refunds the buyer', async () => {
+    const { c } = await splitLocked();
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/ship`, { key: c.sellerKey, body: { proof: 'GIG 4' } });
+    const raw = engine.store.getOrder(c.order.id);
+    raw.stages[0].actBy = Date.now() - 1;
+    engine.store.putOrder(raw);
+    await engine.tick();
+    assert.strictEqual((await get(c)).stages[0].status, 'refunded');
+  });
+
   A.server.close();
   hook.close();
   servers.forEach((s) => s.close());

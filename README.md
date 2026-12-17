@@ -125,6 +125,7 @@ Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine,
 | Fiber nodes (hub + one per user wallet) on CKB testnet | **Real**, `fnn v0.9.0` on our Azure server |
 | Channels between hub and wallets | **Real**, funding transactions on the CKB testnet explorer (see /proof) |
 | Hold-invoice locks, releases and refunds | **Real** `new_invoice` / `send_payment` / `settle_invoice` / `cancel_invoice` |
+| Lock secrets made on the buyer's device, split 2-of-3 | **Real** (Shamir over GF(256), seller share encrypted with ECDH + AES-GCM) |
 | Sign-up → node → starter CKB → channel | **Real**, takes 2–5 minutes on testnet |
 | "Keep my own keys" wallet | **Real** Fiber node in the user's browser (fiber-js 0.10.1, WASM), keys never leave the device |
 | Wallet sends, receives, account numbers, QR, payment links | **Real** Fiber payments |
@@ -144,11 +145,14 @@ Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine,
 | Can PayDuo spend the wallet's money? | **Yes, technically.** It's a hosted wallet, like most fintech apps | **No** |
 | Can PayDuo settle or refund a deal lock? | Yes: that's the escrow role | Yes, for locks it holds the secret for. Same escrow role |
 
+**Who holds the lock secret.** Fiber pays whoever reveals the secret behind a hold invoice, so that secret is the real control. When a buyer pays in the app, **their own device makes the secret** and splits it 2-of-3: one share stays with the buyer, one goes to PayDuo, and one is encrypted so only the seller's device can open it. PayDuo alone can refund but can't pay out. The buyer releases by revealing the secret. The seller's share plus PayDuo's releases after proven delivery and a quiet check window, or when a reviewer rules for the seller. The seller's share is checked against the payment before they ship. Details: [docs/DESIGN.md §10](docs/DESIGN.md).
+
 **What you still trust PayDuo for (PayDuo is not trustless):**
 
-- It keeps each lock's secret until release.
+- After the seller ships, PayDuo holds the full secret so it can apply the dispute and auto-release rules.
 - Its reviewers decide disputes.
 - It holds the node keys of hosted wallets.
+- Payments made outside the app use a secret PayDuo makes.
 
 The fingerprinted agreement, the sealed deal record and the public receipts let anyone check that PayDuo followed the rules. They don't stop PayDuo from breaking them.
 
@@ -181,4 +185,4 @@ AI tools (Claude) were used for coding help, design and documentation, as the ha
 
 ## Run it yourself
 
-See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 44 checks, including the live money rules and safe retries (summary in [docs/DESIGN.md §7](docs/DESIGN.md)).
+See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 49 checks, including the live money rules and safe retries (summary in [docs/DESIGN.md §7](docs/DESIGN.md)).

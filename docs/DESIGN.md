@@ -13,7 +13,7 @@ How the deal engine moves money with Fiber hold invoices, which rules must alway
 | Refund | `cancel_invoice(payment_hash)` | Deadline missed, deal cancelled, reviewer refunds | No |
 | Split | settle the main lock, cancel the holdback lock | Reviewer splits (needs a holdback) | No |
 
-The preimage (the secret) is made by the engine with `crypto.randomBytes(32)` when the lock is created, kept in PayDuo's data file (the whole file is encrypted with AES-256-GCM), and never returned by the API until its lock is settled. After that it becomes the receipt: anyone can check `sha256(preimage) == payment_hash`.
+When the buyer pays in the app, the preimage (the secret) is made **on the buyer's device** and split 2-of-3 (see §10). For payments made from outside the app, the engine makes it with `crypto.randomBytes(32)` when the lock is created, kept in PayDuo's data file (the whole file is encrypted with AES-256-GCM), and never returned by the API until its lock is settled. After that it becomes the receipt: anyone can check `sha256(preimage) == payment_hash`.
 
 `settleLock` and `cancelLock` in `src/engine.js` are the only functions that call `settle_invoice` or `cancel_invoice`.
 
@@ -105,7 +105,7 @@ The browser node pays a seller's hold invoice like any other Fiber node. The eng
 
 ## 7. What the tests cover
 
-`npm run selftest` runs 44 checks against mock Fiber nodes that follow the hold-invoice rules (`scripts/mock-fiber.js`). They cover:
+`npm run selftest` runs 49 checks against mock Fiber nodes that follow the hold-invoice rules (`scripts/mock-fiber.js`). They cover:
 
 - **Money flow:** the deposit is final; the balance leaves the buyer but doesn't reach the seller until release; full escrow; milestones paid stage by stage.
 - **Timers:** auto-release after proven delivery; auto-refund when the seller never ships; acting before a lock expires; unpaid requests and deposits expiring.
@@ -178,3 +178,44 @@ The engine never judges quality.
 **Channel evidence.** For every hold invoice, the engine reads the buyer's and seller's channels with `list_channels` at three moments: before paying, while locked, and after release or refund. `/proof?deal=<id>` shows them as a table. While locked, the amount has left the buyer's spendable balance and sits as *offered* (in flight). On the seller's side it shows as *received* but not spendable. Release moves it into the seller's spendable balance; a refund returns it to the buyer. Other deals on the same channels can move these numbers too, so the table shows the changes. A self-test checks the exact changes.
 
 **Not yet covered:** a deal paid end to end by an outside wallet through the public graph (the channel exists once the script runs, but routing into a seller's private channel needs route hints we haven't added), and independent reviewers.
+
+## 10. Who holds the lock secret (split custody)
+
+Fiber settles a hold invoice for whoever reveals the preimage behind its payment hash, and Fiber doesn't judge delivery. So **whoever controls the preimage controls release**. PayDuo splits that control.
+
+**How a lock is made (when the buyer pays in the app):**
+
+1. The buyer's device makes a random 32-byte secret P. It sends only `sha256(P)` to PayDuo, which creates the seller's hold invoice from that hash (`new_invoice` with `payment_hash`).
+2. The device splits P with 2-of-3 Shamir sharing over GF(256) (`public/shamir.js`):
+   - **s1** stays on the buyer's device, together with P;
+   - **s2** goes to PayDuo;
+   - **s3** is encrypted on the buyer's device to each of the seller's registered device keys (ECDH P-256, then AES-GCM), so PayDuo stores only ciphertext.
+3. Any two shares rebuild P. One share says nothing about it.
+
+**Who can move locked money:**
+
+| Who | Can they release (settle) to the seller? | Can they refund (cancel)? |
+| --- | --- | --- |
+| PayDuo alone (s2) | **No** | Yes. Cancel needs no secret and only ever returns money to the buyer |
+| Seller alone (s3) | **No** | No |
+| Buyer (P on their device) | Yes: **Release** sends P | No (asks for a refund through a dispute) |
+| Seller's device + PayDuo (s3 + s2) | Yes: after proven delivery and a quiet check window, or when a reviewer rules for the seller | n/a |
+
+**Checking before the seller ships.** When the seller marks the item shipped (or delivers the work), their device opens s3 and sends it. PayDuo combines it with s2 and checks `sha256(P) == payment_hash`. If it doesn't match, shipping is refused with "Don't ship", so a buyer who tampered with their app can't trick a seller into sending goods against a lock nobody can open. After this check PayDuo holds P, which it needs to run the auto-release and dispute rules. The seller has already committed by shipping at that point.
+
+**If nobody can open the lock in time** (the buyer never releases, and the seller never adds a share), the engine refunds the buyer before the lock expires.
+
+**What's still trusted:**
+
+- After the seller adds their share, PayDuo holds the full secret, so buyers rely on PayDuo to follow the dispute rules from shipping onward, as with any escrow. The deal record and `/proof` make any deviation visible.
+- Hosted seller wallets' nodes run on PayDuo's server, so settled money lands in a node PayDuo hosts. "Keep my own keys" removes that for the wallet.
+- Payments made outside the app (another Fiber wallet, the browser-wallet page) still use a secret PayDuo makes (`custody: server`). `/proof` shows which model each lock used.
+
+Tests cover each rule:
+
+- the lock uses the buyer's hash, and PayDuo's share is never returned;
+- PayDuo alone can't release;
+- a wrong seller share is caught;
+- the buyer releases with P;
+- s3 + s2 releases after a quiet check window;
+- an unopenable lock refunds.
