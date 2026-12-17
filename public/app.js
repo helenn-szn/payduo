@@ -678,8 +678,8 @@
     return `<section class="setup">
       <div class="setup-art ${failed ? '' : 'bob'}">${UI.art.wallet({ size: 8 })}</div>
       <h1>${failed ? 'Setup stopped' : 'Activating your wallet'}</h1>
-      <p class="muted">${failed ? esc(setup.error || 'Something went wrong.') : 'This takes a few minutes. You can leave this page open.'}</p>
-      <ol class="setup-steps">${steps.map(([k, label], i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${label}${i === at ? ' <span class="spin" aria-hidden="true"></span>' : ''}</li>`).join('')}</ol>
+      <p class="muted">${failed ? esc(setup.error || 'Something went wrong.') : 'This usually takes 2 to 5 minutes, while the CKB blockchain confirms your new wallet. You can leave this page and come back.'}</p>
+      <ol class="setup-steps">${steps.map(([k, label], i) => `<li class="${i < at ? 'ok' : i === at ? 'now' : ''}">${label}${i === at ? ' <span class="spin" aria-hidden="true"></span>' : ''}</li>`).join('')}</ol>
       ${failed ? '<button class="btn btn-volt btn-block" id="retry">Try again</button>' : ''}
     </section>`;
   }
