@@ -1101,3 +1101,30 @@ body.landing-on #view { max-width: 1180px; padding: 0 24px 40px; }
 .own-more { margin: 18px 0; color: var(--muted); }
 .own-more summary { cursor: pointer; }
 .own .center { text-align: center; }
+
+/* Deal terms card (what the seller set, shown clearly before paying) */
+.terms { margin: 22px 0 8px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); overflow: hidden; }
+.terms > * { padding: 18px 20px; }
+.terms > * + * { border-top: 1px solid var(--line); }
+.terms-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.terms-who { display: flex; align-items: center; gap: 12px; }
+.terms-who div, .terms-rec { display: flex; flex-direction: column; }
+.terms-who .avatar { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--volt); color: var(--volt-ink); font-weight: 700; }
+.terms-rec { text-align: right; text-decoration: none; color: inherit; }
+.terms-rec b { font-family: var(--display); font-size: 22px; color: var(--volt); }
+.terms-what p { margin: 6px 0 0; line-height: 1.55; white-space: pre-line; }
+.terms-plan .txt { color: var(--text); font-weight: 600; }
+.plan-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 14px; }
+.plan-list li { display: grid; grid-template-columns: 18px 1fr; gap: 12px; }
+.plan-list li div { display: flex; flex-direction: column; gap: 3px; }
+.plan-list li div b + .muted { display: inline; }
+.pl-dot { width: 14px; height: 14px; border-radius: 4px; margin-top: 4px; background: var(--line); }
+.pl-dot.paid { background: var(--volt); }
+.pl-dot.locked { background: var(--hatch); }
+.terms-rules { list-style: none; margin: 0; display: grid; gap: 12px; background: rgba(166,240,90,.04); }
+.terms-rules li { display: grid; grid-template-columns: 20px 1fr; gap: 12px; font-size: 15px; line-height: 1.5; color: var(--muted); }
+.terms-rules li b { color: var(--text); }
+.terms-rules svg { width: 20px; height: 20px; color: var(--volt); margin-top: 2px; }
+.pay-h { margin: 26px 0 4px; }
+@media (max-width: 480px) { .terms > * { padding: 16px; } .terms-rec b { font-size: 19px; } }
+.sec-h { font-family: var(--display); font-size: 20px; font-weight: 650; }

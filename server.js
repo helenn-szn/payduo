@@ -209,7 +209,20 @@ function createApp(config) {
   app.get('/api/orders/:id', route(async (req) => {
     const { order, role } = load(req);
     // The seller gets the buyer's key too, so they can share the buyer's link.
-    return { ...publicView(order, role), ...(role === 'seller' ? { buyerKey: order.keys.buyer } : {}) };
+    const t = config.timings || {};
+    const days = (sec) => Math.max(1, Math.round((sec || 0) / 86400));
+    const sw = registry.get(order.sellerWalletId);
+    const sold = Object.values(store.data.orders || {}).filter((x) => x.sellerWalletId === order.sellerWalletId);
+    return {
+      ...publicView(order, role),
+      ...(role === 'seller' ? { buyerKey: order.keys.buyer } : {}),
+      terms: { shipDays: days(t.shipDeadlineSeconds), workDays: days(t.workDeadlineSeconds), checkDays: days(t.checkWindowSeconds) },
+      seller: {
+        accountNo: sw && sw.accountNo ? sw.accountNo : null,
+        completed: sold.filter((x) => x.status === 'completed').length,
+        disputes: sold.filter((x) => x.stages.some((st) => st.dispute)).length,
+      },
+    };
   }));
 
   // QR code for payment requests and links (SVG).

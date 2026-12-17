@@ -1887,18 +1887,19 @@
               : `<p class="deal-price"><span class="num">${fmt(o.priceCkb)}</span> <span class="unit">CKB</span></p>`}
             <div class="split" role="img" aria-label="Payment progress: green is paid, striped is locked">${parts.map((p) => `<i class="${p.cls}" style="flex:${p.amt}"></i>`).join('')}</div>
           </div>
+          ${termsCard(o, role)}
           ${o.status === 'proposed' ? (role === 'seller'
             ? `<div class="act proposal"><p><b>${esc(o.buyerName)} wants to buy this from you.</b> Nobody pays anything until you accept. After you accept, they pay and the money is held until they receive it.</p>
                 <div class="btn-row"><button class="btn btn-volt" data-act="accept">Accept the deal</button><button class="btn btn-ghost" data-act="decline">Decline</button></div></div>`
             : `<div class="act proposal"><p><b>Waiting for ${esc(o.sellerName)} to accept.</b> You'll be able to pay once they do. Nothing has been charged.</p></div>`) : ''}
           ${o.status === 'proposed' ? '' : shareBlock}
+          <h2 class="sec-h pay-h">Payments</h2>
           <ol class="steps">
             ${o.deposit ? depositStep(o, role) : ''}
             ${o.stages.map((s) => stageStep(o, s, role)).join('')}
           </ol>
-          <details class="more"><summary>Details and history</summary>
-            ${o.description ? `<p style="margin-bottom:10px">${esc(o.description)}</p>` : ''}
-            <p class="muted small">${esc(TYPE_NAMES[o.type])}. ${role === 'seller' || role === 'buyer' ? `<a href="/u/${encodeURIComponent((role === 'seller' ? o.buyerHandle : o.sellerHandle) || '')}" data-link class="link-btn">See ${esc(role === 'seller' ? o.buyerName : o.sellerName)}'s record</a>` : ''}</p>
+          <details class="more"><summary>Deal history</summary>
+            <p class="muted small">${role === 'seller' || role === 'buyer' ? `<a href="/u/${encodeURIComponent((role === 'seller' ? o.buyerHandle : o.sellerHandle) || '')}" data-link class="link-btn">See ${esc(role === 'seller' ? o.buyerName : o.sellerName)}'s record</a>` : ''}</p>
             <ul class="history" style="margin-top:8px">
               ${o.history.slice().reverse().map((h) => `<li><span>${esc(h.note)}</span><time>${new Date(h.at).toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time></li>`).join('')}
             </ul>
@@ -1909,6 +1910,44 @@
       view.innerHTML = html;
       wire();
       tickClocks();
+    };
+
+
+    const money = (ckb) => usd(ckb) || `${fmt(ckb)} CKB`;
+    const termsCard = (o, r) => {
+      const t = o.terms || { shipDays: 5, workDays: 7, checkDays: 3 };
+      const d = (n) => `${n} day${n === 1 ? '' : 's'}`;
+      const goods = o.kind === 'goods';
+      const sel = o.seller || {};
+      const dep = o.deposit ? o.deposit.amountCkb : o.plannedDepositCkb || 0;
+      const pct = (x) => Math.round((x / o.priceCkb) * 100);
+      const youBuy = r === 'buyer' || r === null;
+      const plan = [];
+      if (dep > 0) plan.push(`<li><span class="pl-dot paid"></span><div><span><b>Deposit: ${money(dep)}</b> <span class="muted">(${pct(dep)}%)</span></span><span class="muted small">Paid first. Goes to ${esc(o.sellerName)} straight away so ${goods ? 'they can start' : 'work can start'}. It isn't refundable through PayDuo.</span></div></li>`);
+      o.stages.forEach((st, i) => {
+        const name = o.stages.length > 1 ? `Stage ${i + 1}: ${esc(st.title)}` : dep > 0 ? 'Balance' : 'Full price';
+        plan.push(`<li><span class="pl-dot locked"></span><div><span><b>${name}: ${money(st.amountCkb)}</b> <span class="muted">(${pct(st.amountCkb)}%)</span></span><span class="muted small">Locked on Fiber. ${esc(o.sellerName)} gets it only when ${youBuy ? 'you confirm' : 'the buyer confirms'} ${goods ? 'the item arrived as described' : 'this part of the work is done'}.${st.description ? ' ' + esc(st.description) : ''}</span></div></li>`);
+      });
+      if (o.holdbackPercent > 0) plan.push(`<li><span class="pl-dot"></span><div><b>${o.holdbackPercent}% kept back</b><span class="muted small">From each locked payment, held a little longer as a guarantee.</span></div></li>`);
+      return `<section class="terms" aria-label="Deal terms">
+        <div class="terms-row">
+          <div class="terms-who"><span class="avatar">${esc(initials(o.sellerName))}</span><div><b>${esc(o.sellerName)}</b><span class="muted small">Seller${sel.accountNo ? ` \u00b7 ${esc(acct(sel.accountNo))}` : ''}</span></div></div>
+          <a class="terms-rec" href="/u/${encodeURIComponent(o.sellerHandle || '')}" data-link><b class="num">${sel.completed || 0}</b><span class="muted small">deals completed${sel.disputes ? ` \u00b7 ${sel.disputes} with a problem` : ''}</span></a>
+        </div>
+        <div class="terms-what">
+          <span class="muted small">${goods ? 'What you\u2019re buying' : 'The work'}${r === 'seller' ? ' (as the buyer sees it)' : ''}</span>
+          ${o.description ? `<p>${esc(o.description)}</p>` : `<p class="muted">The seller didn\u2019t add a description. Ask them for photos or details before you pay.</p>`}
+        </div>
+        <div class="terms-plan">
+          <span class="muted small">How ${youBuy ? 'you pay' : 'the buyer pays'}: <b class="txt">${esc(TYPE_NAMES[o.type])}</b></span>
+          <ol class="plan-list">${plan.join('')}</ol>
+        </div>
+        <ul class="terms-rules">
+          <li>${UI.icons.lock}<span>${goods ? `The seller has <b>${d(t.shipDays)}</b> to ship after the money is locked. If they don\u2019t, it goes back to ${youBuy ? 'you' : 'the buyer'} automatically.` : `The seller has <b>${d(t.workDays)}</b> to deliver each stage. If they don\u2019t, it goes back automatically.`}</span></li>
+          <li>${UI.icons.check}<span>After ${goods ? 'delivery' : 'the work is delivered'}, ${youBuy ? 'you have' : 'the buyer has'} <b>${d(t.checkDays)}</b> to check it. Release it, or report a problem. If ${youBuy ? 'you do' : 'they do'} nothing, it\u2019s released to the seller.</span></li>
+          <li>${UI.icons.deals}<span>If there\u2019s a problem, the money stays locked and a PayDuo reviewer decides: release, refund or split.</span></li>
+        </ul>
+      </section>`;
     };
 
     const depositStep = (o, r) => {
