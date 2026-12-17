@@ -42,12 +42,15 @@ On a phone:
 
 1. Open https://payduo.vercel.app in two browser windows (one normal, one private).
 2. Window 1: **Try as Tolu, the seller.** Tap **New deal → Just trying PayDuo? Use a ready-made sample deal → Create payment link**. (Or make your own: item, price in your currency, and how the buyer pays.) Copy the payment link.
-3. Window 2: **Try as Ada, the buyer.** Paste the link, tap **Pay and lock**, enter the demo PIN shown on the landing page.
-4. Both windows now show **Money locked**. Tolu's balance shows it as locked (pixel hatching), not spendable.
-5. Tolu taps **Mark as shipped**. Ada ticks **I agree to these terms** (already done before paying), then **Check and release** → PIN. Tolu's balance jumps within seconds. Open **Deal record** at the bottom: every step is sealed, and the release entry shows the `settle_invoice` call and the secret that matches the payment hash.
-6. On the deal page tap **See this deal's locks on the live proof page**: your deal is highlighted, with each Fiber call (`new_invoice` → `send_payment` → `settle_invoice`), its timing, and the money rules checked live.
+3. Window 2: **Try as Ada, the buyer.** Paste the link, tick **I agree to these terms**, tap **Pay and lock**, and enter the demo PIN shown on the landing page.
+4. Both windows now show **Locked**. Small tags under the payment show who can move the money right now. Tolu's balance shows it as locked (checkered), not spendable.
+5. Tolu taps **Mark as shipped**. Ada taps **Release payment** → PIN. Tolu's balance goes up within seconds. Open **Deal record** at the bottom: every step is sealed, and the release entry shows the `settle_invoice` call and the secret that matches the payment hash.
+6. Tap **See it on the live proof**: your deal is highlighted, with each Fiber call (`new_invoice` → `send_payment` → `settle_invoice`), its timing, and the money rules checked live.
 
-Try **Report a problem** instead of releasing to see the money stay locked while a reviewer decides.
+**More to try (demo deals only):**
+- **Skip the wait (demo)** on a locked payment: see the automatic refund (seller never shipped) or automatic release (buyer stayed silent) happen now instead of in days.
+- **Report a problem** instead of releasing, then open `/review` → **Try as the demo reviewer** (PIN 2468) and refund, pay or split. The demo reviewer only sees deals between demo accounts.
+- **Run your own Fiber wallet in this browser** (`/own`): a real Fiber node in the page, with keys that never leave the device.
 
 ---
 
