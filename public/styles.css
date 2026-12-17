@@ -1344,3 +1344,11 @@ html, body { overflow-x: clip; max-width: 100%; }
   .rep-stats .stat { padding: 12px 14px; min-height: 0; }
   .rep-stats .stat b { font-size: 20px; }
 }
+
+/* Phones: grid and form content never wider than its column */
+.step-body, .form, .act, .field, .narrow, .terms, .card, .panel { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.step, .step-body > *, .form > *, .field > * { min-width: 0; max-width: 100%; }
+input, textarea, select, .input, .textarea { max-width: 100%; min-width: 0; }
+input[type=file] { width: 100%; font-size: 14px; }
+.btn { max-width: 100%; white-space: normal; text-align: center; }
+.step-msg, .step-body p { overflow-wrap: anywhere; }
