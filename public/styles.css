@@ -1467,3 +1467,31 @@ input[type=file] { width: 100%; font-size: 14px; }
 @media (min-width: 981px) { .x-hero { grid-template-columns: 1.15fr 1fr; } }
 .x-h1 { font-size: clamp(38px, 3.9vw, 58px); }
 @media (max-width: 600px) { .x-h1 { font-size: clamp(34px, 10vw, 44px); } .x-hero .hero-cta { flex-direction: row; flex-wrap: wrap; } }
+
+/* centred FAQ */
+.x-center .x-head { text-align: center; }
+.x-center .x-faq { margin: 0 auto; }
+/* CTA */
+.x-cta { margin-top: 80px; display: grid; grid-template-columns: 1fr 1fr; border-radius: 32px; overflow: hidden; background: radial-gradient(80% 120% at 0% 0%, rgba(166,240,90,.14), transparent 60%), var(--panel); border: 1px solid var(--line); }
+.x-cta-copy { padding: 64px 56px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+.x-cta h2 { font-family: var(--display); font-weight: 800; font-size: clamp(34px, 3.6vw, 52px); line-height: 1.04; letter-spacing: -0.03em; margin: 18px 0; }
+.x-cta h2 span { color: var(--volt); }
+.x-cta-copy > p { color: var(--muted); font-size: 17px; line-height: 1.6; margin: 0 0 28px; max-width: 32em; }
+.x-cta-btns { display: flex; flex-wrap: wrap; gap: 12px; }
+.x-cta-note { margin: 22px 0 0; font-size: 14px; color: var(--muted); }
+.x-cta-note a { color: var(--volt); }
+.x-cta-art { position: relative; min-height: 460px; }
+.x-cta-photo { position: absolute; inset: 0; }
+.x-cta-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.x-cta-photo::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, var(--panel) 0%, rgba(8,17,13,0) 35%), linear-gradient(0deg, rgba(0,0,0,.35), transparent 40%); }
+.x-chip.ca { left: 28px; top: 40px; }
+.x-chip.cb { right: 28px; bottom: 40px; }
+@media (max-width: 900px) {
+  .x-cta { grid-template-columns: 1fr; }
+  .x-cta-copy { padding: 40px 26px; }
+  .x-cta-art { min-height: 340px; order: -1; }
+  .x-cta-photo::after { background: linear-gradient(0deg, var(--panel) 0%, rgba(8,17,13,0) 40%); }
+  .x-chip.ca { left: 16px; top: 18px; }
+  .x-chip.cb { right: 16px; bottom: 50px; }
+}
+.x-center .x-head p { margin-left: auto; margin-right: auto; text-align: center; max-width: none; }

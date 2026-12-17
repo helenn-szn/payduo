@@ -812,6 +812,7 @@
     buyer: { id: 'photo-1739271933163-8dcc7c8e8a3e', alt: 'A woman smiling at her phone', by: 'Ninthgrid', user: 'ninthgrid_', page: 'aCAxMbGlr2A' },
     phone: { id: 'photo-1662988836971-aefba0a7907a', alt: 'A man in Lagos checking his phone', by: 'Ben Iwara', user: '1hundredimages', page: 'Vx6F1COGoXM' },
     parcel: { id: 'photo-1638045420324-e431122074c2', alt: 'A man carrying a parcel down a city street', by: 'Luke Minnaar', user: 'lukeminnaar', page: 'xwbCZN4S9oA' },
+    tailor: { id: 'photo-1796673353274-a4687d06fa7e', alt: 'A tailor in Nigeria at his sewing machine', by: 'Nasiru Othman', user: 'othmanspixel', page: 'iVuCh933dHw' },
     market: { id: 'photo-1734255026082-82fdc81991f0', alt: 'Tomato and pepper sellers at Bodija Market, Ibadan', by: 'Tunde Buremo', user: 'tundeburemo', page: 'cnVn4Gg4b00' },
   };
   const UTM = 'utm_source=payduo&utm_medium=referral';
@@ -885,7 +886,7 @@
       </section>
 
       <section class="x-sec" id="who">
-        <div class="x-head"><h2>Made for deals with strangers</h2><p>Three everyday deals where someone usually loses money.</p></div>
+        <div class="x-head"><h2>Who PayDuo protects</h2><p>Three everyday deals where someone usually loses money.</p></div>
         <div class="x-uses">
           <article class="x-use"><div class="x-use-img">${photo('buyer', 700)}</div><div class="x-use-body"><span class="x-tag">Buyers</span><h3>Buying from an online vendor</h3><p>Your money waits until the item arrives. If it never comes, you get it back.</p></div></article>
           <article class="x-use"><div class="x-use-img">${photo('market', 700)}</div><div class="x-use-body"><span class="x-tag">Sellers</span><h3>Selling to visitors from abroad</h3><p>They pay into a lock, not a card. No chargeback after they fly home.</p></div></article>
@@ -901,6 +902,22 @@
           <li><span class="n">3</span><h3>Deliver</h3><p>The seller ships or hands over the work, with tracking or files.</p><span class="x-ui">Tracking GIG 48213</span></li>
           <li><span class="n">4</span><h3>Release</h3><p>The buyer confirms and the seller is paid. Or it\u2019s refunded.</p><span class="x-ui ok">Paid in ~1 second</span></li>
         </ol>
+      </section>
+
+      <section class="x-sec" id="proof">
+        <div class="x-head"><h2>Don\u2019t trust us. Check.</h2><p>Live numbers from our Fiber node, right now.</p></div>
+        <div class="x-stats">
+          <div><b id="st-w">\u2013</b><span>wallets</span></div>
+          <div><b id="st-r">\u2013</b><span>locks released</span></div>
+          <div><b id="st-f">\u2013</b><span>refunded</span></div>
+          <div><b id="st-m">\u2013</b><span>money rules passing</span></div>
+        </div>
+        <div class="check-grid">
+          <a href="/proof" data-link class="chk"><b>Agreement fingerprint</b><span>The terms you agreed to, sealed. Change one word and it changes.</span></a>
+          <a href="/proof" data-link class="chk"><b>Sealed deal record</b><span>Each step is chained to the one before. Edits can\u2019t hide.</span></a>
+          <a href="/proof" data-link class="chk"><b>Channel balances</b><span>See the money leave the buyer, sit held, then land with the seller.</span></a>
+          <a href="/u/tolucouture" data-link class="chk"><b>Seller receipts</b><span>Reputation from settled payments, not reviews.</span></a>
+        </div>
       </section>
 
       <section class="land-sec keys" id="keys">
@@ -933,24 +950,8 @@
       </section>
 
 
-      <section class="x-sec" id="proof">
-        <div class="x-head"><h2>Don\u2019t trust us. Check.</h2><p>Live numbers from our Fiber node, right now.</p></div>
-        <div class="x-stats">
-          <div><b id="st-w">\u2013</b><span>wallets</span></div>
-          <div><b id="st-r">\u2013</b><span>locks released</span></div>
-          <div><b id="st-f">\u2013</b><span>refunded</span></div>
-          <div><b id="st-m">\u2013</b><span>money rules passing</span></div>
-        </div>
-        <div class="check-grid">
-          <a href="/proof" data-link class="chk"><b>Agreement fingerprint</b><span>The terms you agreed to, sealed. Change one word and it changes.</span></a>
-          <a href="/proof" data-link class="chk"><b>Sealed deal record</b><span>Each step is chained to the one before. Edits can\u2019t hide.</span></a>
-          <a href="/proof" data-link class="chk"><b>Channel balances</b><span>See the money leave the buyer, sit held, then land with the seller.</span></a>
-          <a href="/u/tolucouture" data-link class="chk"><b>Seller receipts</b><span>Reputation from settled payments, not reviews.</span></a>
-        </div>
-      </section>
-
-      <section class="x-sec" id="faq">
-        <div class="x-head"><h2>Questions</h2></div>
+      <section class="x-sec x-center" id="faq">
+        <div class="x-head"><h2>Questions</h2><p>The short answers.</p></div>
         <div class="x-faq">
           <details open><summary>Do I need to know anything about crypto?</summary><p>No. You see prices in naira or your own currency. The payment moves on Fiber Network behind the scenes.</p></details>
           <details><summary>What if the seller never ships?</summary><p>If there\u2019s no tracking by the deadline, the money goes back to you automatically. Nobody has to approve it.</p></details>
@@ -959,17 +960,21 @@
         </div>
       </section>
 
-      ${seller || buyer ? `<section class="land-sec try" id="try">
-        <div class="try-img">${photo('market', 1200)}</div>
-        <div class="try-body">
-          <h2>Try a deal right now</h2>
-          <p>Open a demo wallet in one tap. Use two browser windows, one as Tolu and one as Ada, to watch the money move.</p>
-          <div class="try-btns">
+      ${seller || buyer ? `<section class="x-cta" id="try">
+        <div class="x-cta-copy">
+          <span class="x-tag">No sign-up needed</span>
+          <h2>Try a real deal<br><span>in one tap.</span></h2>
+          <p>Open two windows. Be Tolu, the tailor, in one and Ada, his customer, in the other. Lock the money, ship the dress, release it, and watch it move on Fiber.</p>
+          <div class="x-cta-btns">
             ${seller ? `<button class="btn btn-volt" data-demo="${esc(seller.username)}" data-p="${esc(seller.password)}">Try as Tolu, the seller</button>` : ''}
             ${buyer ? `<button class="btn btn-ghost" data-demo="${esc(buyer.username)}" data-p="${esc(buyer.password)}">Try as Ada, the buyer</button>` : ''}
           </div>
-          <p class="small">Demo PINs: ${[seller && `Tolu ${esc(seller.pin)}`, buyer && `Ada ${esc(buyer.pin)}`].filter(Boolean).join(' \u00b7 ')}</p>
-          <p class="small try-more"><a href="/own">Run your own Fiber wallet in this browser</a> \u00b7 <a href="/review" data-link>Decide a dispute as a reviewer</a></p>
+          <p class="x-cta-note">Demo PINs: ${[seller && `Tolu ${esc(seller.pin)}`, buyer && `Ada ${esc(buyer.pin)}`].filter(Boolean).join(' \u00b7 ')} \u00b7 <a href="/own">Run your own Fiber wallet</a> \u00b7 <a href="/review" data-link>Decide a dispute</a></p>
+        </div>
+        <div class="x-cta-art">
+          <div class="x-cta-photo">${photo('tailor', 1100)}</div>
+          <div class="x-chip ca"><span class="i">${UI.icons.lock}</span><span><b>Dress balance locked</b><small>Tolu can start sewing safely</small></span></div>
+          <div class="x-chip cb"><span class="i ok">${UI.icons.check}</span><span><b>Paid on delivery</b><small>No chargeback, no chasing</small></span></div>
         </div>
       </section>` : ''}
     </div>
