@@ -1,5 +1,7 @@
-@font-face { font-family: 'Unbounded'; src: url('/fonts/unbounded.woff2') format('woff2'); font-weight: 200 900; font-display: swap; }
-@font-face { font-family: 'Figtree'; src: url('/fonts/figtree.woff2') format('woff2'); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: 'Bricolage Grotesque'; src: url('/fonts/bricolage.woff2') format('woff2'); font-weight: 200 800; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Bricolage Grotesque'; src: url('/fonts/bricolage-ext.woff2') format('woff2'); font-weight: 200 800; font-display: swap; unicode-range: U+0100-02AF, U+20A0-20AB, U+20AD-20CF; }
+@font-face { font-family: 'DM Sans'; src: url('/fonts/dmsans.woff2') format('woff2'); font-weight: 100 1000; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'DM Sans'; src: url('/fonts/dmsans-ext.woff2') format('woff2'); font-weight: 100 1000; font-display: swap; unicode-range: U+0100-02AF, U+20A0-20AB, U+20AD-20CF; }
 /* PayDuo
    Dark, energetic, money-first. One visual idea carries the brand:
    locked money is drawn with neon hatching, free money is solid neon. */
@@ -20,8 +22,8 @@
   /* Locked money is drawn as lime pixels (a checkerboard), free money as solid lime. */
   --hatch: conic-gradient(var(--volt) 25%, transparent 0 50%, var(--volt) 0 75%, transparent 0) 0 0 / 6px 6px;
 
-  --font: 'Figtree', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --display: 'Unbounded', 'Figtree', ui-sans-serif, system-ui, sans-serif;
+  --font: 'DM Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --display: 'Bricolage Grotesque', 'DM Sans', ui-sans-serif, system-ui, sans-serif;
   --r-sm: 14px;
   --r-md: 20px;
   --r-lg: 28px;
@@ -491,7 +493,7 @@ h2, h3 { font-weight: 500; letter-spacing: -0.01em; }
 .action-dot { background: var(--panel); }
 
 /* Login: big wide display type */
-.login h1 { font-weight: 300; text-transform: uppercase; letter-spacing: 0.01em; line-height: 1.08; font-size: clamp(32px, 8.5vw, 46px); }
+.login h1 { font-weight: 500; letter-spacing: -0.03em; line-height: 1.02; font-size: clamp(38px, 9vw, 54px); }
 .login h1 span { font-weight: 600; }
 
 .deal-price { font-weight: 500; font-size: clamp(36px, 8vw, 52px); }
@@ -753,3 +755,11 @@ h2, h3 { font-weight: 500; letter-spacing: -0.01em; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 .act .btn-ghost { margin-top: 8px; }
+
+/* Bricolage Grotesque headings + DM Sans text */
+h1, h2, h3 { font-weight: 700; letter-spacing: -0.03em; }
+.login h1 span { font-weight: 800; }
+.balance-amount { font-weight: 700; letter-spacing: -0.04em; }
+.input-amount, .done .big, .pay-amt { font-weight: 600; letter-spacing: -0.03em; }
+.acct-big { font-weight: 700; letter-spacing: .02em; }
+.brand-word { font-weight: 800; letter-spacing: 0; }
