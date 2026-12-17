@@ -1189,9 +1189,9 @@ body.landing-on #view { max-width: 1180px; padding: 0 24px 40px; }
 .cond-table { width: 100%; border-collapse: collapse; margin: 12px 0 8px; font-size: 14px; }
 .cond-table th, .cond-table td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .cond-table th { color: var(--muted); font-weight: 500; }
-.who { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.who.auto { background: rgba(166,240,90,.12); color: var(--volt); }
-.who.person { background: rgba(255,207,90,.12); color: #ffcf5a; }
+.cond-table .who { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.cond-table .who.auto { background: rgba(166,240,90,.12); color: var(--volt); }
+.cond-table .who.person { background: rgba(255,207,90,.12); color: #ffcf5a; }
 .rep-stats { grid-template-columns: repeat(4, 1fr); }
 .rep-stats .stat b { font-size: 22px; }
 .rep-note { margin: 10px 0 0; }
@@ -1319,3 +1319,28 @@ body.landing-on .site-foot { padding-left: 0; padding-right: 0; }
 .plan-bar .pb.paid { background: var(--volt); }
 .plan-bar .pb.locked { background: var(--hatch, repeating-conic-gradient(var(--volt) 0 25%, transparent 0 50%) 0 0/6px 6px); }
 .fp-line { margin-top: 8px; }
+
+/* Mobile fixes: never let the page slide sideways */
+html, body { overflow-x: clip; max-width: 100%; }
+.pin-page { grid-template-columns: minmax(0, 1fr); }
+.pin-page > * { max-width: 100%; }
+.pin-page h1 { overflow-wrap: anywhere; }
+
+/* Who holds the key: symmetric and centred */
+.keys-art { height: 340px; width: 100%; max-width: 440px; margin: 0 auto; }
+.keys-art::before { inset: auto; left: 50%; top: 50%; width: 210px; height: 210px; transform: translate(-50%, -50%); border-radius: 50%; }
+.k1 { left: 0; top: 0; right: auto; bottom: auto; }
+.k2 { right: 0; top: 0; left: auto; bottom: auto; }
+.k3 { left: 50%; bottom: 0; top: auto; right: auto; transform: translateX(-50%); text-align: center; align-items: center; }
+.klock { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+@media (max-width: 520px) {
+  .keys-art { height: 300px; }
+  .keys-art::before { width: 170px; height: 170px; }
+  .kshare { min-width: 0; width: 46%; }
+  .k3 { width: 60%; }
+}
+@media (max-width: 520px) {
+  .rep-stats { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .rep-stats .stat { padding: 12px 14px; min-height: 0; }
+  .rep-stats .stat b { font-size: 20px; }
+}
