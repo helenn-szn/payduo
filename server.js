@@ -426,7 +426,7 @@ function createApp(config) {
       for (const st of o.stages || []) for (const l of st.locks || []) {
         if (!['Paid', 'Cancelled', 'Received'].includes(l.status)) continue;
         locks.push({
-          deal, kind: 'hold', amountCkb: l.amountCkb, paymentHash: l.paymentHash, status: l.status,
+          deal, kind: 'hold', amountCkb: l.amountCkb, paymentHash: l.paymentHash, status: l.status, preimage: l.status === 'Paid' ? l.preimage : undefined,
           createdAt: l.createdAt || null, receivedAt: l.receivedAt || st.lockedAt || null,
           settledAt: l.settledAt || null, cancelledAt: l.cancelledAt || null,
           settleMs: l.settleMs ?? null, cancelMs: l.cancelMs ?? null,
@@ -439,6 +439,22 @@ function createApp(config) {
     p.wallets = registry.list ? registry.list().length : undefined;
     p.holds = { released: locks.filter((l) => l.status === 'Paid' && l.kind === 'hold').length, refunded: locks.filter((l) => l.status === 'Cancelled').length, lockedNow: locks.filter((l) => l.status === 'Received').length };
     p.recent = locks.slice(0, 15);
+    // For each deal shown: its agreement fingerprint and whether its sealed record checks out.
+    p.dealsShown = {};
+    for (const l of p.recent) {
+      if (p.dealsShown[l.deal]) continue;
+      const o = orders.find((x) => x.id.startsWith(l.deal));
+      if (!o) continue;
+      const c = verifyChain(o.history || []);
+      p.dealsShown[l.deal] = {
+        agreement: o.agreement ? o.agreement.hash : null,
+        agreementIntact: o.agreement ? sha256(stable(o.agreement.terms)) === o.agreement.hash : null,
+        sellerAgreed: Boolean(o.agreement && o.agreement.sellerAgreedAt),
+        buyerAgreed: Boolean(o.agreement && o.agreement.buyerAgreedAt),
+        recordOk: c.ok, recordEntries: (o.history || []).length, recordSeal: c.head || null,
+        decisions: (o.history || []).filter((h) => h.event === 'decision').map((h) => ({ reviewer: h.data && h.data.reviewer, outcome: h.data && h.data.outcome })),
+      };
+    }
     p.invariants = checkInvariants(orders);
     p.ownWallets = Object.values(store.data.own || {}).filter((x) => x.ownNodePubkey).length;
     return p;

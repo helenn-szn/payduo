@@ -768,13 +768,21 @@ class Engine {
 
   reputation(handle) {
     const h = slug(handle);
-    const asSeller = { orders: 0, stagesReleased: 0, ckbReleased: 0, refundedForNoDelivery: 0, disputes: 0, disputesWon: 0, disputesLost: 0, splits: 0 };
+    const asSeller = { orders: 0, completed: 0, stagesReleased: 0, ckbReleased: 0, buyerConfirmed: 0, autoReleased: 0, refundedForNoDelivery: 0, disputes: 0, disputesWon: 0, disputesLost: 0, splits: 0, repeatBuyers: 0 };
+    const buyersSeen = {};
     const asBuyer = { orders: 0, stagesPaid: 0, disputesOpened: 0, disputesLost: 0 };
     const proofs = [];
 
     for (const o of this.store.allOrders()) {
       if (slug(o.sellerHandle) === h || slug(o.sellerName) === h) {
         asSeller.orders++;
+        if (o.status === 'completed') asSeller.completed++;
+        if (o.buyerWalletId) buyersSeen[o.buyerWalletId] = (buyersSeen[o.buyerWalletId] || 0) + 1;
+        for (const h of o.history || []) {
+          if (h.event !== 'released') continue;
+          if (/^Buyer (confirmed|approved)/.test(h.note)) asSeller.buyerConfirmed++;
+          else if (/^(Checking window|Lock deadline)/.test(h.note)) asSeller.autoReleased++;
+        }
         for (const st of o.stages) {
           if (st.status === 'released' || st.status === 'split') {
             asSeller.stagesReleased++;
@@ -804,6 +812,7 @@ class Engine {
       }
     }
 
+    asSeller.repeatBuyers = Object.values(buyersSeen).filter((n) => n > 1).length;
     const decided = asSeller.disputesWon + asSeller.disputesLost + asSeller.splits;
     const trusted = asSeller.stagesReleased >= 5 && asSeller.disputesLost <= Math.floor(asSeller.stagesReleased / 10);
     return {

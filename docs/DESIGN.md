@@ -148,3 +148,24 @@ Changing, removing or reordering any entry breaks every seal after it. `GET /api
 Uploaded evidence is fingerprinted with SHA-256 on upload, so a file can't be swapped later without the record showing it.
 
 **What this does and doesn't prove.** The record shows what was agreed, what each side submitted, who decided, and which Fiber call moved the money. Anyone holding the deal link can re-check it. It doesn't prove the quality of a delivery: a file fingerprint shows a file existed, not that it was good. And because PayDuo writes the record, a full rewrite of every entry by PayDuo itself would still verify. The next step is to publish each record's latest seal on CKB, so that even PayDuo can't rewrite it.
+
+## 9. Conditions, reputation and the public proof
+
+**Conditions.** Each deal page lists every rule that can move money, with the action and who decides it:
+
+| Condition | Action | Decided by |
+| --- | --- | --- |
+| Buyer pays a requested stage | Lock that stage | Buyer, then automatic |
+| Buyer accepts | Release the stage | A person (the buyer) |
+| Delivery proven, quiet check window | Release the stage | Automatic timer |
+| Not shipped or delivered by the deadline | Refund the stage | Automatic timer |
+| Problem reported with evidence | Freeze only that stage | Buyer reports, then automatic |
+| Reviewer decides | Release, refund or split | A person (reviewer) |
+
+The engine never judges quality.
+
+**Reputation.** Seller and buyer counts come from settled deals, with every paid-out lock listed as a receipt that can be checked in the browser (`/u/<handle>`).
+
+**Public proof.** `/proof?deal=<id>` shows one deal end to end: the agreement fingerprint (re-checked against the stored terms), who agreed, each invoice's payment hash with a check of the revealed secret, any reviewer decisions, and whether every seal in the deal record checks out.
+
+**Not yet covered:** channel balances before and after each payment, and routes through nodes run by anyone other than PayDuo.

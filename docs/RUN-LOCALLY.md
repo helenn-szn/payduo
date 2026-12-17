@@ -15,7 +15,7 @@ Three ways to pay:
 - If there is a real problem, the buyer reports it **with evidence**, the money stays locked, and a reviewer decides.
 
 Every user has a **PayDuo wallet**: send and receive money, see what is locked in orders, withdraw to a CKB address, or withdraw to a bank and add money from a bank (the bank side is simulated for the hackathon).
-Each wallet is the user's **own Fiber node**. PayDuo runs the app and the deal rules, but never holds anyone's money.
+Each wallet is the user's **own Fiber node**. PayDuo runs the app and the deal rules. Hosted wallets' node keys are on PayDuo's server (encrypted), so PayDuo can technically move that money; see the custody table in the README.
 
 Demo accounts (change the PINs in `config.json`):
 

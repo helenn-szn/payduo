@@ -3,6 +3,14 @@
 **Protect the buyer. Protect the seller.**
 A wallet app where the money for a deal waits in the middle, locked on Fiber Network, until the buyer has what they paid for.
 
+PayDuo isn't trying to be another payment link. It makes **doing business with a stranger** safer, and lets you check that it did:
+
+1. Both sides agree to fingerprinted terms.
+2. Fiber hold invoices enforce the payments.
+3. Delivery evidence is fingerprinted.
+4. Disputes get a recorded decision.
+5. Reputation is counted from settled payments, with receipts anyone can check.
+
 - **Live app:** https://payduo.vercel.app (one tap "Try as Tolu, the seller" or "Try as Ada, the buyer")
 - **Live proof from our Fiber node:** https://payduo.vercel.app/proof
 - **Demo video:** _link added on submission_
@@ -58,6 +66,19 @@ Every deal is a **verifiable agreement**. Its terms (item, price, payment plan, 
 - the exact Fiber call that moved the money.
 
 Anyone with the deal link can re-check it. See [docs/DESIGN.md §8](docs/DESIGN.md).
+
+Each deal page lists its **conditions**: every event that can move money, what happens to it, and whether software or a person decides. Software only acts on facts it can check, like a payment arriving or a deadline passing. Whether an item or a piece of work is good is always decided by a person. Milestone deals can use a 20 / 30 / 50 template (first draft, draft approved, final delivery), each part locked and released on its own.
+
+**Seller profiles** (`/u/<handle>`) are counted from settled Fiber payments, not reviews:
+
+- deals completed;
+- amount paid out;
+- payments confirmed by buyers versus released after a quiet check window;
+- refunds for non-delivery;
+- disputes won, lost or split;
+- repeat buyers.
+
+Every paid-out lock has a receipt your phone can check (`sha256(secret) = payment hash`).
 
 Rules every deal follows:
 
@@ -120,6 +141,14 @@ Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine,
 | Where the keys are | Our server, encrypted; master key in Azure Key Vault | Only that browser, locked by the user's password (+ backup file) |
 | Can PayDuo spend the wallet's money? | **Yes, technically.** It's a hosted wallet, like most fintech apps | **No** |
 | Can PayDuo settle or refund a deal lock? | Yes: that's the escrow role | Yes, for locks it holds the secret for. Same escrow role |
+
+**What you still trust PayDuo for (PayDuo is not trustless):**
+
+- It keeps each lock's secret until release.
+- Its reviewers decide disputes.
+- It holds the node keys of hosted wallets.
+
+The fingerprinted agreement, the sealed deal record and the public receipts let anyone check that PayDuo followed the rules. They don't stop PayDuo from breaking them.
 
 The deal rules stop the buyer and seller from cheating each other. With hosted wallets, users still trust PayDuo itself; "Keep my own keys" removes that for the wallet. Details and the diagram: [docs/DESIGN.md §6](docs/DESIGN.md).
 

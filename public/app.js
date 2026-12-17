@@ -996,6 +996,17 @@
         <ul class="rules">${inv.map((r) => `<li class="${r.ok ? 'ok' : 'bad'}"><span class="rb">${r.ok ? '\u2713' : '\u2715'}</span><span>${esc(r.rule)}${r.ok ? '' : ` <b>${r.failing} failing</b>`}</span></li>`).join('')}</ul>
       </section>
 
+      ${mine && p.dealsShown && p.dealsShown[mine.slice(0, 6)] ? (() => {
+        const d = p.dealsShown[mine.slice(0, 6)];
+        const ls = (p.recent || []).filter((l) => l.deal === mine.slice(0, 6));
+        return `<section class="land-sec chainview"><h2>Deal ${esc(mine.slice(0, 6))}, end to end</h2>
+          <ol class="e2e">
+            <li class="${d.agreement ? 'ok' : ''}"><b>Agreement</b><span>${d.agreement ? `Fingerprint ${short(d.agreement)} ${d.agreementIntact ? '\u2713 terms unchanged' : '\u2715 terms changed'}` : 'Made before agreements were fingerprinted'}</span><span class="muted small">${d.sellerAgreed ? 'Seller agreed' : ''}${d.buyerAgreed ? ' \u00b7 buyer agreed' : ''}</span></li>
+            ${ls.map((l) => `<li class="ok"><b>${l.kind === 'deposit' ? 'Deposit' : 'Hold invoice'}</b><span>${short(l.paymentHash)} \u00b7 ${esc(l.amountCkb)} CKB</span><span class="muted small">${label(l)}${l.preimage ? ` \u00b7 <button class="link-btn small" data-chk="${esc(l.paymentHash)}" data-pre="${esc(l.preimage)}">check the secret</button>` : ''}</span></li>`).join('')}
+            ${(d.decisions || []).map((x) => `<li><b>Decision</b><span>${esc(x.reviewer || 'Reviewer')} \u2192 ${esc(x.outcome)}</span></li>`).join('')}
+            <li class="${d.recordOk ? 'ok' : 'bad'}"><b>Deal record</b><span>${d.recordEntries} entries ${d.recordOk ? '\u2713 every seal checks out' : '\u2715 broken'}</span><span class="muted small">Latest seal ${d.recordSeal ? short(d.recordSeal) : '\u2014'}</span></li>
+          </ol></section>`;
+      })() : ''}
       <section class="land-sec"><h2>Latest locked payments</h2>
         ${mine ? `<p>Your deal <b class="num">${esc(mine)}</b> is highlighted.</p>` : '<p>Each row is one Fiber invoice, with the calls that moved it and how long they took.</p>'}
         <div class="ptable-wrap"><table class="ptable"><thead><tr><th>Deal</th><th>Status</th><th>Amount</th><th>Payment hash</th><th>What happened</th></tr></thead><tbody>
@@ -1031,8 +1042,12 @@
       </section>
       <footer class="land-foot"><p class="muted small">Source code and the full write-up are shared with the judges. <a href="/" data-link>Back to PayDuo</a></p></footer>
     </div>`;
-    const m = $('tr.mine');
-    if (m) m.scrollIntoView({ block: 'center' });
+    $$('[data-chk]').forEach((b) => b.addEventListener('click', async () => {
+      const ok = (await sha256Hex(b.dataset.pre)) === b.dataset.chk;
+      b.outerHTML = `<span class="chip ${ok ? 'go' : 'bad'}">${ok ? 'sha256(secret) = payment hash \u2713' : 'does not match'}</span>`;
+    }));
+    const m = $('.chainview') || $('tr.mine');
+    if (m) m.scrollIntoView({ block: 'start' });
   }
 
 
@@ -1647,7 +1662,7 @@
           ];
           if (d.kind === 'service') opts.push({ t: 'milestones', ico: UI.icons.steps, name: 'Pay in stages', tag: 'Bigger jobs',
             say: 'Split the work into parts. Each part is paid when it\u2019s done.',
-            extra: `<div id="ms" class="ms"></div><button type="button" class="link-btn" id="addms">+ Add a stage</button><p class="muted small" id="mstotal"></p>` });
+            extra: `<div id="ms" class="ms"></div><button type="button" class="link-btn" id="addms">+ Add a stage</button> <button type="button" class="link-btn" id="mstpl">Use 20 / 30 / 50 (draft, approval, final)</button><p class="muted small" id="mstotal"></p>` });
           return shell(BUY() ? 'How will you pay?' : 'How should they pay?', BUY() ? 'Your money is held safely until you get what you paid for.' : 'Whichever you pick, the buyer\u2019s money is safe and you can\u2019t be charged back.', `
             <div class="pay-opts" role="radiogroup" aria-label="How the buyer pays">${opts.map((o) => `
               <div class="pay-opt" role="radio" tabindex="0" data-t="${o.t}" aria-checked="${d.type === o.t}">
@@ -1804,6 +1819,13 @@
       $$('input', ms).forEach((inp) => inp.addEventListener('input', () => { d.stages[inp.dataset.i][inp.dataset.k] = inp.value; tot(); }));
       $$('[data-del]', ms).forEach((b) => b.addEventListener('click', () => { d.stages.splice(Number(b.dataset.del), 1); drawStages(); }));
       $('#addms').onclick = () => { d.stages.push({ title: '', amountCkb: '' }); drawStages(); };
+      const tpl = $('#mstpl');
+      if (tpl) tpl.onclick = () => {
+        const p = Number(d.price) || total() || 0;
+        const part = (x) => (p ? String(Math.round(p * x * 100) / 100) : '');
+        d.stages = [{ title: 'First draft submitted', amountCkb: part(0.2) }, { title: 'Draft approved by the buyer', amountCkb: part(0.3) }, { title: 'Final delivery accepted', amountCkb: p ? String(Math.round((p - Number(part(0.2)) - Number(part(0.3))) * 100) / 100) : '' }];
+        drawStages();
+      };
       tot();
     }
 
@@ -2016,6 +2038,33 @@
         body.innerHTML = `<p class="muted small">${esc(err.message || 'Could not load the record.')}</p>`;
       }
     }
+
+    // Every rule that can move money in this deal, and whether a person or the software decides it.
+    // Software only acts on facts it can see (a payment arrived, a deadline passed). Whether an item or
+    // a piece of work is good is always decided by a person.
+    const condTable = (o, r) => {
+      const t = o.terms || { shipDays: 5, workDays: 7, checkDays: 3 };
+      const goods = o.kind === 'goods';
+      const dep = o.deposit ? o.deposit.amountCkb : o.plannedDepositCkb || 0;
+      const pct = (x) => `${Math.round((x / o.priceCkb) * 100)}%`;
+      const AUTO = '<span class="who auto">Automatic</span>';
+      const BUYER = '<span class="who person">Buyer</span>';
+      const SELLER = '<span class="who person">Seller</span>';
+      const REV = '<span class="who person">Reviewer</span>';
+      const rows = [];
+      if (dep > 0) rows.push(['Buyer pays the deposit', `${pct(dep)} goes to the seller, final`, `${BUYER} pays · ${AUTO} delivery over Fiber`]);
+      o.stages.forEach((st, i) => {
+        const nm = o.stages.length > 1 ? `Stage ${i + 1} (${esc(st.title)})` : dep > 0 ? 'The balance' : 'The full price';
+        rows.push([`Seller asks for ${nm.toLowerCase().startsWith('stage') ? nm : nm.toLowerCase()} and the buyer pays`, `${pct(st.amountCkb)} locked in a hold invoice`, `${SELLER} asks · ${BUYER} pays`]);
+        rows.push([goods ? 'Buyer confirms the item arrived as described' : `Buyer approves ${o.stages.length > 1 ? esc(st.title) : 'the work'}`, `Release ${pct(st.amountCkb)} to the seller`, BUYER]);
+        rows.push([`${goods ? 'Delivery proven' : 'Work delivered'}, then ${t.checkDays} day${t.checkDays === 1 ? '' : 's'} with no problem raised`, `Release ${pct(st.amountCkb)} to the seller`, AUTO + ' timer']);
+        rows.push([`Nothing ${goods ? 'shipped' : 'delivered'} within ${goods ? t.shipDays : t.workDays} day${(goods ? t.shipDays : t.workDays) === 1 ? '' : 's'} of locking`, `Refund ${pct(st.amountCkb)} to the buyer`, AUTO + ' timer']);
+      });
+      rows.push(['Buyer reports a problem, with evidence', 'Freeze only that stage\u2019s locked money', `${BUYER} reports · ${AUTO} freeze`]);
+      rows.push(['A reviewer weighs both sides\u2019 evidence against these terms', `Release, refund${o.holdbackPercent ? ', or split' : ''} that stage`, REV]);
+      return `<table class="cond-table"><thead><tr><th>When</th><th>Money</th><th>Decided by</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${x[0]}</td><td>${x[1]}</td><td>${x[2]}</td></tr>`).join('')}</tbody></table>
+        <p class="muted small">PayDuo\u2019s software only acts on facts it can check: a payment arrived, a deadline passed. Whether an item or a piece of work is good is always decided by a person.</p>`;
+    };
     const money = (ckb) => usd(ckb) || `${fmt(ckb)} CKB`;
     const termsCard = (o, r) => {
       const t = o.terms || { shipDays: 5, workDays: 7, checkDays: 3 };
@@ -2050,6 +2099,7 @@
           <li>${UI.icons.check}<span>After ${goods ? 'delivery' : 'the work is delivered'}, ${youBuy ? 'you have' : 'the buyer has'} <b>${d(t.checkDays)}</b> to check it. Release it, or report a problem. If ${youBuy ? 'you do' : 'they do'} nothing, it\u2019s released to the seller.</span></li>
           <li>${UI.icons.deals}<span>If there\u2019s a problem, the money stays locked and a PayDuo reviewer decides: release, refund or split. The decision, who made it, and the Fiber call that moved the money go on the deal record.</span></li>
         </ul>
+        <details class="conds"><summary>Deal conditions: what moves the money, and who checks it</summary>${condTable(o, r)}</details>
         ${o.agreement ? `<div class="terms-agree">
           <p class="muted small">Agreement fingerprint <span class="num fp" title="${esc(o.agreement.hash)}">${esc(o.agreement.hash.slice(0, 12))}\u2026${esc(o.agreement.hash.slice(-6))}</span> \u00b7 <button type="button" class="link-btn small" data-dl-agreement>Download terms</button></p>
           ${r === 'buyer' && !o.agreement.buyerAgreedAt && o.status !== 'proposed' ? `<label class="agree" id="agreeBox"><input type="checkbox" id="agreeTick" ${agreedHere ? 'checked' : ''} /><span><b>I agree to these terms</b><span class="muted small">Your agreement is recorded against this fingerprint. If the seller changes anything, the fingerprint changes and you\u2019ll be asked again.</span></span></label>`
@@ -2264,11 +2314,17 @@
     view.innerHTML = `<div class="narrow">${state.walletKey ? (mine ? topbar() : back()) : ''}
       <div class="page-head"><h1>${esc(name)}</h1><p class="muted">${esc(user ? user.handle : handle)}</p>
         ${s.trustedSeller ? `<span class="badge-trust">Trusted seller</span>` : ''}${b.flagged ? `<span class="chip bad">Many lost disputes as a buyer</span>` : ''}</div>
-      <div class="stats">
-        <div class="stat"><b>${s.stagesReleased}</b><span>Paid deals</span></div>
-        <div class="stat"><b>${s.refundedForNoDelivery}</b><span>Not delivered</span></div>
-        <div class="stat"><b>${s.disputesLost + b.disputesLost}</b><span>Disputes lost</span></div>
+      <div class="stats rep-stats">
+        <div class="stat"><b>${s.completed}</b><span>Deals completed</span></div>
+        <div class="stat"><b>${usd(s.ckbReleased) || fmt(s.ckbReleased) + ' CKB'}</b><span>Paid out through locks</span></div>
+        <div class="stat"><b>${s.buyerConfirmed}</b><span>Confirmed by buyers</span></div>
+        <div class="stat"><b>${s.autoReleased}</b><span>Released after a quiet check window</span></div>
+        <div class="stat"><b>${s.refundedForNoDelivery}</b><span>Refunded: not delivered</span></div>
+        <div class="stat"><b>${s.disputes}</b><span>Disputes (${s.disputesWon} won · ${s.disputesLost} lost · ${s.splits} split)</span></div>
+        <div class="stat"><b>${s.repeatBuyers}</b><span>Repeat buyers</span></div>
+        <div class="stat"><b>${b.stagesPaid}</b><span>Payments made as a buyer</span></div>
       </div>
+      <p class="muted small rep-note">Every number here is counted from deals on PayDuo, not from reviews. Each paid-out lock has a receipt below: tap <b>Check</b> and your phone confirms the secret matches the Fiber payment.${rep.proofs.length ? ' <button class="link-btn small" id="checkAll">Check all receipts</button>' : ''}</p>
       <section class="section"><div class="section-head"><h2>Receipts</h2></div>
         ${rep.proofs.length ? `<ul class="list">${rep.proofs.slice(0, 20).map((p, i) => `<li class="row"><span class="row-icon in">✓</span>
           <span><span class="row-title">${esc(p.stage)}</span><span class="row-sub">${p.at ? ago(p.at) : ''}</span></span>
@@ -2289,6 +2345,12 @@
       btn.outerHTML = `<span class="chip ${ok ? 'go' : 'bad'}">${ok ? 'Genuine' : 'Does not match'}</span>`;
       toast(ok ? 'The secret matches the payment. This receipt is genuine.' : 'This receipt does not match.', !ok);
     }));
+    const ca = $('#checkAll');
+    if (ca) ca.addEventListener('click', async () => {
+      let good = 0;
+      for (const p of rep.proofs) if ((await sha256Hex(p.preimage)) === p.paymentHash) good++;
+      ca.outerHTML = `<span class="chip ${good === rep.proofs.length ? 'go' : 'bad'}">${good} of ${rep.proofs.length} genuine</span>`;
+    });
     const lo = $('#lo');
     if (lo) lo.addEventListener('click', () => logout());
     const cp = $('#curPick');
