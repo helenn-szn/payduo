@@ -56,6 +56,7 @@
     const t = $('#toast');
     t.textContent = msg;
     t.className = 'show' + (bad ? ' bad' : '');
+    if (bad && window.PD_UI) window.PD_UI.sound.error();
     clearTimeout(toast.t);
     toast.t = setTimeout(() => (t.className = ''), bad ? 5000 : 2600);
   }
@@ -121,9 +122,12 @@
     out: '<svg viewBox="0 0 24 24"><path d="M4 20h16M12 4v11M7 10l5 5 5-5"/></svg>',
   };
 
+  const UI = window.PD_UI;
+  $$('[data-ico]').forEach((el) => (el.outerHTML = UI.icons[el.dataset.ico] || ''));
+
   // ---------- Words for each stage, as each person sees it ----------
 
-  const TYPE_NAMES = { deposit_balance: 'Deposit + locked balance', escrow: 'Full escrow', milestones: 'Milestones' };
+  const TYPE_NAMES = { deposit_balance: 'Part now, rest on delivery', escrow: 'Pay in full, held safely', milestones: 'Pay in stages' };
 
   function stageWords(order, st, role) {
     const goods = order.kind === 'goods';
@@ -220,6 +224,11 @@
     go(a.getAttribute('href'));
   });
   window.addEventListener('popstate', render);
+  document.addEventListener('pointerdown', (e) => { if (e.target.closest('.btn, .action, .tab-plus, .choice')) UI.sound.tap(); });
+  new MutationObserver(() => {
+    const d = $('#view .done');
+    if (d && !d.dataset.sounded) { d.dataset.sounded = '1'; UI.sound.success(); }
+  }).observe($('#view'), { childList: true, subtree: true });
   // Show the dollar value under any amount box that asks for it.
   document.addEventListener('input', (e) => {
     const inp = e.target;
@@ -244,6 +253,15 @@
     $('#rail').hidden = !chrome;
     $('#tabbar').hidden = !chrome;
     document.body.classList.toggle('no-chrome', !chrome);
+    if (chrome && state.me) {
+      $('#railMe').innerHTML = `<span class="avatar">${esc(initials(state.me.name))}</span><span><b>${esc(state.me.name)}</b><span class="muted small">${esc(state.me.handle)}</span></span>`;
+      api('GET', '/api/wallet/orders').then((orders) => {
+        const n = orders.filter((o) => nextAction(o, o.viewerRole)).length;
+        const bd = $('#dealBadge');
+        bd.hidden = !n;
+        bd.textContent = n;
+      }).catch(() => {});
+    }
     const nav = path === '/' ? 'home' : path.slice(1).split('/')[0];
     $$('[data-nav]').forEach((a) => (a.getAttribute('data-nav') === nav ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 
@@ -297,6 +315,7 @@
     try { demos = await api('GET', '/api/demo-accounts', undefined, { wallet: false }); } catch { /* none */ }
     view.innerHTML = `<div class="login">
       <a href="/" data-link class="brand"><span class="brand-mark"><svg viewBox="0 0 70 80" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="20" y="20" width="10" height="10" fill="#3E8F45"/><rect x="30" y="20" width="10" height="10" fill="#3E8F45"/><rect x="40" y="20" width="10" height="10" fill="#3E8F45"/><rect x="50" y="20" width="10" height="10" fill="#3E8F45"/><rect x="20" y="30" width="10" height="10" fill="#3E8F45"/><rect x="60" y="30" width="10" height="10" fill="#3E8F45"/><rect x="20" y="40" width="10" height="10" fill="#3E8F45"/><rect x="60" y="40" width="10" height="10" fill="#3E8F45"/><rect x="20" y="50" width="10" height="10" fill="#3E8F45"/><rect x="30" y="50" width="10" height="10" fill="#3E8F45"/><rect x="40" y="50" width="10" height="10" fill="#3E8F45"/><rect x="50" y="50" width="10" height="10" fill="#3E8F45"/><rect x="20" y="60" width="10" height="10" fill="#3E8F45"/><rect x="20" y="70" width="10" height="10" fill="#3E8F45"/><rect x="0" y="0" width="10" height="10" fill="#A6F05A"/><rect x="10" y="0" width="10" height="10" fill="#A6F05A"/><rect x="20" y="0" width="10" height="10" fill="#A6F05A"/><rect x="30" y="0" width="10" height="10" fill="#A6F05A"/><rect x="0" y="10" width="10" height="10" fill="#A6F05A"/><rect x="40" y="10" width="10" height="10" fill="#A6F05A"/><rect x="0" y="20" width="10" height="10" fill="#A6F05A"/><rect x="40" y="20" width="10" height="10" fill="#A6F05A"/><rect x="0" y="30" width="10" height="10" fill="#A6F05A"/><rect x="10" y="30" width="10" height="10" fill="#A6F05A"/><rect x="20" y="30" width="10" height="10" fill="#A6F05A"/><rect x="30" y="30" width="10" height="10" fill="#A6F05A"/><rect x="0" y="40" width="10" height="10" fill="#A6F05A"/><rect x="0" y="50" width="10" height="10" fill="#A6F05A"/></svg></span><span class="brand-word">PAYDUO</span></a>
+      <div class="login-art">${UI.art.shield({ size: 8, label: 'PayDuo shield' })}</div>
       <h1>Protect the buyer.<span>Protect the seller.</span></h1>
       <form class="form" id="login">
         <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" placeholder="@yourname" required /></label>
@@ -426,6 +445,7 @@
     const first = (state.bank && state.bank.testCkb) || 1000;
     if (setup.status === 'needs_funding') {
       return `<section class="setup">
+        <div class="setup-art">${UI.art.wallet({ size: 8 })}</div>
         <h1>Activate your wallet</h1>
         <p class="muted">Your wallet is ready. Add ${fmt(first)} test CKB${usd(first) ? ` (about ${usd(first)})` : ''} to start using it.</p>
         <button class="btn btn-volt btn-block" id="activate">Add ${fmt(first)} CKB</button>
@@ -442,6 +462,7 @@
     }
     const at = failed ? -1 : order.indexOf(setup.status);
     return `<section class="setup">
+      <div class="setup-art ${failed ? '' : 'bob'}">${UI.art.wallet({ size: 8 })}</div>
       <h1>${failed ? 'Setup stopped' : 'Activating your wallet'}</h1>
       <p class="muted">${failed ? esc(setup.error || 'Something went wrong.') : 'This takes a few minutes. You can leave this page open.'}</p>
       <ol class="setup-steps">${steps.map(([k, label], i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${label}${i === at ? ' <span class="spin" aria-hidden="true"></span>' : ''}</li>`).join('')}</ol>
@@ -464,6 +485,9 @@
         if (act) act.addEventListener('click', () => busy(act, async () => { await api('POST', '/api/wallet/setup/activate'); draw.last = null; await draw(); }));
         return;
       }
+      const bal = Number(w.balance.availableCkb) || 0;
+      if (draw.bal != null && bal > draw.bal + 1e-9) UI.sound.coin();
+      draw.bal = bal;
       const html = `<div class="narrow">${topbar()}
         ${balanceBlock(w.balance)}
         <div class="actions">
@@ -474,7 +498,7 @@
         </div>
         ${needs.length ? `<section class="section"><h2 class="section-title">Needs you</h2><ul class="list">${needs.slice(0, 3).map(dealRow).join('')}</ul></section>` : ''}
         <section class="section"><div class="section-head"><h2 class="section-title">Recent</h2>${act.length > 4 ? '<a href="/activity" data-link>See all</a>' : ''}</div>
-          ${act.length ? `<ul class="list">${act.slice(0, 4).map(activityRow).join('')}</ul>` : `<p class="muted">Nothing yet. <a href="/add" data-link class="link-btn">Add money</a> to get started.</p>`}
+          ${act.length ? `<ul class="list">${act.slice(0, 4).map(activityRow).join('')}</ul>` : `<div class="empty-art">${UI.art.coins({ size: 6 })}<p><b>No money moves yet</b></p><p class="muted">Add money or start a safe deal to see it here.</p><a href="/add" data-link class="btn btn-ghost">Add money</a></div>`}
         </section>
       </div>`;
       if (html !== draw.last) { view.innerHTML = html; draw.last = html; }
@@ -525,7 +549,7 @@
       if (!isInvoice(to)) body.amountCkb = Number(f.amount.value);
       busy(f.querySelector('button'), async () => {
         const r = await api('POST', '/api/wallet/send', body);
-        view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">✓</div>
+        view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div>
           <p class="big num">${body.amountCkb ? fmt(body.amountCkb) + ' CKB' : 'Paid'}</p>
           <p>${r.to ? `Sent to ${esc(r.to.name)}` : 'Payment request paid'}${r.feeCkb ? `. Network fee ${fmt(r.feeCkb, 8)} CKB` : ''}</p>
           <a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
@@ -564,7 +588,7 @@
           const e2 = act.find((x) => x.id === r.activityId);
           if (e2 && e2.status === 'done') {
             clearTimers();
-            view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">✓</div><p class="big num">+${fmt(r.amountCkb)} CKB</p><p>Received.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
+            view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big num">+${fmt(r.amountCkb)} CKB</p><p>Received.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
           }
         });
       });
@@ -602,7 +626,7 @@
         e.preventDefault();
         busy(f.querySelector('button'), async () => {
           const p = await api('POST', '/api/wallet/withdraw/bank', { amountCkb: Number(f.amount.value), bankCode: f.bank.value, accountNumber: f.acct.value.trim(), accountName: f.name.value.trim() });
-          view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">✓</div><p class="big">₦${Number(p.amountNgn).toLocaleString('en-NG')}</p>
+          view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big">₦${Number(p.amountNgn).toLocaleString('en-NG')}</p>
             <p>On its way to ${esc(p.bank)} ${esc(p.accountNumber.slice(0, 3))}****${esc(p.accountNumber.slice(-3))} (simulated)</p>
             <p class="muted small">Reference ${esc(p.ref)}. ${fmt(p.amountCkb)} CKB sent over Fiber.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
         });
@@ -620,7 +644,7 @@
         if (!confirm(`Withdraw all ${fmt(avail)} CKB to ${f.addr.value.trim().slice(0, 18)}…?`)) return;
         busy(f.querySelector('button'), async () => {
           const r = await api('POST', '/api/wallet/withdraw/chain', { address: f.addr.value.trim() });
-          view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">✓</div><p class="big num">${fmt(r.amountCkb)} CKB</p>
+          view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big num">${fmt(r.amountCkb)} CKB</p>
             <p>Withdrawal started. It arrives after the CKB network confirms it.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
         });
       });
@@ -650,7 +674,7 @@
         <button class="btn btn-volt btn-block" type="submit">Continue</button></form></div>`;
     $('#free').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
       const r = await api('POST', '/api/wallet/test-ckb');
-      view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">✓</div><p class="big num">+${fmt(r.amountCkb)} CKB</p>${usd(r.amountCkb) ? `<p class="muted">About ${usd(r.amountCkb)}</p>` : ''}<p>Added to your wallet.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
+      view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big num">+${fmt(r.amountCkb)} CKB</p>${usd(r.amountCkb) ? `<p class="muted">About ${usd(r.amountCkb)}</p>` : ''}<p>Added to your wallet.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
     }));
     const f = $('#f');
     f.ngn.addEventListener('input', () => {
@@ -674,7 +698,7 @@
           <button class="btn btn-volt btn-block" id="sent">I've sent the money</button></div>`;
         $('#sent').addEventListener('click', (ev) => busy(ev.currentTarget, async () => {
           const d = await api('POST', `/api/wallet/topup/${t.ref}/confirm`);
-          view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">✓</div><p class="big num">+${fmt(d.amountCkb)} CKB</p><p>Added to your wallet.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
+          view.innerHTML = `<div class="narrow"><div class="done"><div class="done-ring">${UI.art.check({ size: 6 })}</div><p class="big num">+${fmt(d.amountCkb)} CKB</p><p>Added to your wallet.</p><a class="btn btn-ghost" href="/" data-link>Done</a></div></div>`;
         }));
       });
     });
@@ -684,103 +708,192 @@
 
   async function viewNewDeal() {
     const view = $('#view');
-    const types = [
-      { t: 'deposit_balance', name: 'Deposit + locked balance', eg: 'Custom orders. Deposit now, rest locked.', bar: '<i class="s" style="flex:1"></i><i class="h" style="flex:1"></i>' },
-      { t: 'escrow', name: 'Full escrow', eg: 'Ready-made items. All locked until delivery.', bar: '<i class="h" style="flex:1"></i>' },
-      { t: 'milestones', name: 'Milestones', eg: 'Services. Paid stage by stage.', bar: '<i class="h" style="flex:1"></i><i class="h" style="flex:1"></i><i class="h" style="flex:1"></i>' },
-    ];
-    let type = 'deposit_balance';
-    let stages = [{ title: 'Design', amountCkb: '' }, { title: 'Build', amountCkb: '' }];
-
-    view.innerHTML = `<div class="narrow">${back()}
-      <div class="page-head"><h1>New deal</h1></div>
-      <div class="choice-grid" role="group" aria-label="How the buyer pays">
-        ${types.map((x) => `<button type="button" class="choice" data-t="${x.t}" aria-pressed="${x.t === type}"><strong>${x.name}</strong><span class="eg">${x.eg}</span><span class="choice-bar">${x.bar}</span></button>`).join('')}
-      </div>
-      <form class="form" id="f" style="margin-top:24px"></form></div>`;
-
-    const f = $('#f');
-    const drawForm = () => {
-      const isMs = type === 'milestones';
-      f.innerHTML = `
-        <label class="field"><span>What is it?</span><input class="input" name="title" placeholder="${isMs ? 'Website design' : 'Custom emerald dress'}" required maxlength="120" /></label>
-        <label class="field"><span>Buyer</span><input class="input" name="buyer" placeholder="@username or name" required /><span class="hint" id="bw"></span></label>
-        ${isMs ? `<div class="field"><span>Stages</span><div id="ms" class="form" style="gap:8px"></div><button type="button" class="link-btn" id="addms" style="justify-self:start">Add a stage</button></div>` : `
-        <label class="field"><span>Price</span><span class="amount-wrap"><input class="input input-amount" name="price" inputmode="decimal" placeholder="0" required /><span class="unit">CKB</span></span><span class="hint" data-usd-for="price"></span></label>`}
-        ${type === 'deposit_balance' ? `<label class="field"><span>Deposit: <b id="dp">50%</b> <span id="dsplit"></span></span><input type="range" name="dep" min="10" max="90" step="5" value="50" /></label>` : ''}
-        <details class="more"><summary>More options</summary><div class="form" style="margin-top:14px">
-          <label class="field"><span>Details</span><textarea class="textarea" name="desc" placeholder="Size, colour, what's included"></textarea></label>
-          ${type !== 'milestones' ? `<label class="field"><span>Type</span><select class="select" name="kind"><option value="goods">An item</option><option value="service">A service</option></select></label>` : ''}
-          <label class="field"><span>Hold back for disputes</span><select class="select" name="hold"><option value="0">None</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option></select>
-            <small>Lets a reviewer split the money if there's a problem.</small></label>
-        </div></details>
-        <button class="btn btn-volt btn-block" type="submit">Create deal</button>`;
-      if (isMs) drawStages();
-      if (type === 'deposit_balance') {
-        const upd = () => {
-          const p = Number(f.price.value) || 0;
-          const d = Number(f.dep.value);
-          $('#dp').textContent = d + '%';
-          $('#dsplit').textContent = p ? `(${fmt((p * d) / 100)} CKB now)` : '';
-        };
-        f.dep.addEventListener('input', upd);
-        f.price.addEventListener('input', upd);
-      }
-      f.buyer.addEventListener('blur', async () => {
-        const v = f.buyer.value.trim();
-        if (!v) return;
-        try {
-          const u = await api('GET', '/api/users/' + encodeURIComponent(v));
-          $('#bw').textContent = `${u.name} is on PayDuo`;
-          $('#bw').className = 'hint ok';
-        } catch {
-          $('#bw').textContent = "You'll get a link to send them";
-          $('#bw').className = 'hint';
-        }
-      });
-    };
-
-    const drawStages = () => {
-      const ms = $('#ms');
-      ms.innerHTML = stages.map((s, i) => `<div class="stage-edit">
-        <input class="input" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="Stage ${i + 1}" required />
-        <input class="input num" data-i="${i}" data-k="amountCkb" value="${esc(s.amountCkb)}" placeholder="CKB" inputmode="decimal" required />
-        <button type="button" class="icon-btn" data-del="${i}" aria-label="Remove stage ${i + 1}" ${stages.length < 2 ? 'disabled' : ''}>×</button></div>`).join('');
-      $$('input', ms).forEach((inp) => inp.addEventListener('input', () => (stages[inp.dataset.i][inp.dataset.k] = inp.value)));
-      $$('[data-del]', ms).forEach((b) => b.addEventListener('click', () => { stages.splice(Number(b.dataset.del), 1); drawStages(); }));
-      $('#addms').onclick = () => { stages.push({ title: '', amountCkb: '' }); drawStages(); };
-    };
-
-    $$('.choice').forEach((b) => b.addEventListener('click', () => {
-      type = b.dataset.t;
-      $$('.choice').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      drawForm();
-    }));
     await loadBank();
-    drawForm();
+    const d = { buyer: '', buyerUser: null, kind: 'goods', title: '', desc: '', price: '', type: 'escrow', dep: 50, stages: [], hold: false };
+    let step = 0;
+    const TOTAL = 4;
+    const money = (ckb) => `<span class="num">${fmt(ckb)}</span> CKB${usd(ckb) ? ` <span class="muted">(${usd(ckb)})</span>` : ''}`;
+    const total = () => (d.type === 'milestones' ? d.stages.reduce((t, s) => t + (Number(s.amountCkb) || 0), 0) : Number(d.price) || 0);
+    const buyerName = () => (d.buyerUser ? d.buyerUser.name : d.buyer.replace(/^@/, '')) || 'the buyer';
 
-    f.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const buyer = f.buyer.value.trim();
-      const body = {
-        type,
-        title: f.title.value.trim(),
-        description: f.desc.value.trim(),
-        holdbackPercent: Number(f.hold.value),
-        buyerHandle: buyer,
-        buyerName: buyer.replace(/^@/, ''),
-      };
-      if (type === 'milestones') body.stages = stages.map((s) => ({ title: s.title.trim(), amountCkb: Number(s.amountCkb) }));
-      else {
-        body.priceCkb = Number(f.price.value);
-        body.kind = f.kind.value;
-      }
-      if (type === 'deposit_balance') body.depositPercent = Number(f.dep.value);
-      busy(f.querySelector('button[type=submit]'), async () => {
-        const r = await api('POST', '/api/orders', body);
-        go(`/o/${r.order.id}?key=${encodeURIComponent(r.sellerKey)}&new=1`);
+    const shell = (title, sub, body, cta = 'Continue') => `<div class="narrow wizard">
+      <button type="button" class="back back-btn" id="wback">${UI.icons.back}${step ? 'Back' : 'Cancel'}</button>
+      <div class="wz-progress" aria-hidden="true">${Array.from({ length: TOTAL }, (_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
+      <p class="wz-step">Step ${step + 1} of ${TOTAL}</p>
+      <div class="page-head"><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>
+      <form class="form" id="wf" novalidate>${body}<p class="hint bad-hint" id="werr" role="alert"></p>
+        <button class="btn btn-volt btn-block" type="submit">${cta}</button></form></div>`;
+
+    const steps = [
+      // 1. Who is buying?
+      {
+        draw: () => shell('Who is buying?', 'Enter their PayDuo username. Not on PayDuo yet? Type their name and we\u2019ll give you a link to send them.', `
+          <div class="wz-art">${UI.art.person({ size: 7 })}</div>
+          <label class="field"><span>Buyer</span><input class="input" name="buyer" value="${esc(d.buyer)}" placeholder="@username or name" autocomplete="off" autofocus /></label>
+          <div id="bcard">${buyerCard()}</div>`),
+        wire: (f) => {
+          let t;
+          f.buyer.addEventListener('input', () => {
+            d.buyer = f.buyer.value.trim();
+            d.buyerUser = null;
+            clearTimeout(t);
+            t = setTimeout(lookup, 350);
+            $('#bcard').innerHTML = buyerCard();
+          });
+          const lookup = async () => {
+            const v = d.buyer;
+            if (!v) return;
+            try { d.buyerUser = await api('GET', '/api/users/' + encodeURIComponent(v)); } catch { d.buyerUser = null; }
+            if (v === d.buyer) $('#bcard').innerHTML = buyerCard();
+          };
+          if (d.buyer && !d.buyerUser) lookup();
+        },
+        check: () => (d.buyer ? '' : 'Enter who is buying.'),
+      },
+      // 2. What are you selling?
+      {
+        draw: () => shell('What are you selling?', '', `
+          <div class="seg" role="radiogroup" aria-label="Item or service">
+            <button type="button" role="radio" data-kind="goods" aria-checked="${d.kind === 'goods'}">${UI.icons.item}An item</button>
+            <button type="button" role="radio" data-kind="service" aria-checked="${d.kind === 'service'}">${UI.icons.service}A service</button>
+          </div>
+          <label class="field"><span>Name</span><input class="input" name="title" value="${esc(d.title)}" maxlength="120" placeholder="${d.kind === 'goods' ? 'Custom emerald dress' : 'Logo and brand design'}" /></label>
+          <label class="field"><span>Price</span><span class="amount-wrap amount-big"><input class="input input-amount" name="price" value="${esc(d.price)}" inputmode="decimal" placeholder="0" /><span class="unit">CKB</span></span><span class="hint" data-usd-for="price">${d.price && usd(1) ? `About ${usd(Number(d.price))}` : ''}</span></label>
+          <label class="field"><span>Details <span class="muted">(optional)</span></span><textarea class="textarea" name="desc" placeholder="${d.kind === 'goods' ? 'Size, colour, delivery date' : 'What\u2019s included, deadline'}">${esc(d.desc)}</textarea></label>`),
+        wire: (f) => {
+          $$('[data-kind]').forEach((b) => b.addEventListener('click', () => { save(f); d.kind = b.dataset.kind; if (d.kind === 'goods' && d.type === 'milestones') d.type = 'escrow'; draw(); }));
+          f.title.addEventListener('input', () => save(f));
+          f.price.addEventListener('input', () => save(f));
+        },
+        save: (f) => { d.title = f.title.value.trim(); d.price = f.price.value.trim(); d.desc = f.desc.value.trim(); },
+        check: () => (!d.title ? 'Give it a name.' : !(Number(d.price) > 0) ? 'Enter a price.' : ''),
+      },
+      // 3. How should they pay?
+      {
+        draw: () => {
+          const p = Number(d.price) || 0;
+          const now = (p * d.dep) / 100;
+          const opts = [
+            { t: 'escrow', ico: UI.icons.lock, name: 'Pay in full, held safely', tag: 'Most popular',
+              say: `${esc(buyerName())} pays ${money(p)}. PayDuo holds it until they confirm it arrived, then it\u2019s yours.` },
+            { t: 'deposit_balance', ico: UI.icons.split, name: 'Part now, rest on delivery', tag: 'Custom orders',
+              say: `You get ${money(now)} now. The other ${money(p - now)} is held until delivery.`,
+              extra: `<div class="chips-pick" role="radiogroup" aria-label="Paid now">${[30, 50, 70].map((v) => `<button type="button" role="radio" data-dep="${v}" aria-checked="${d.dep === v}">${v}% now</button>`).join('')}</div>` },
+          ];
+          if (d.kind === 'service') opts.push({ t: 'milestones', ico: UI.icons.steps, name: 'Pay in stages', tag: 'Bigger jobs',
+            say: 'Split the work into parts. Each part is paid when it\u2019s done.',
+            extra: `<div id="ms" class="ms"></div><button type="button" class="link-btn" id="addms">+ Add a stage</button><p class="muted small" id="mstotal"></p>` });
+          return shell('How should they pay?', 'Whichever you pick, the buyer\u2019s money is safe and you can\u2019t be charged back.', `
+            <div class="pay-opts" role="radiogroup" aria-label="How the buyer pays">${opts.map((o) => `
+              <div class="pay-opt" role="radio" tabindex="0" data-t="${o.t}" aria-checked="${d.type === o.t}">
+                <span class="pay-ico">${o.ico}</span>
+                <span class="pay-body"><span class="pay-name">${o.name}<em>${o.tag}</em></span><span class="pay-say">${o.say}</span>
+                  ${d.type === o.t && o.extra ? `<span class="pay-extra">${o.extra}</span>` : ''}</span>
+                <span class="radio-dot" aria-hidden="true"></span>
+              </div>`).join('')}</div>`);
+        },
+        wire: () => {
+          $$('.pay-opt').forEach((el) => {
+            const pick = (e) => {
+              if (e.target.closest('.pay-extra')) return;
+              d.type = el.dataset.t;
+              if (d.type === 'milestones' && !d.stages.length) {
+                const half = Math.round(((Number(d.price) || 0) / 2) * 100) / 100;
+                d.stages = [{ title: 'First part', amountCkb: half || '' }, { title: 'Final part', amountCkb: (Number(d.price) || 0) - half || '' }];
+              }
+              UI.sound.tap();
+              draw();
+            };
+            el.addEventListener('click', pick);
+            el.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pick(e); } });
+          });
+          $$('[data-dep]').forEach((b) => b.addEventListener('click', () => { d.dep = Number(b.dataset.dep); draw(); }));
+          if ($('#ms')) drawStages();
+        },
+        check: () => {
+          if (d.type !== 'milestones') return '';
+          if (d.stages.length < 1) return 'Add at least one stage.';
+          if (d.stages.some((s) => !String(s.title).trim() || !(Number(s.amountCkb) > 0))) return 'Give every stage a name and an amount.';
+          return '';
+        },
+      },
+      // 4. Check and send
+      {
+        draw: () => {
+          const p = total();
+          const how = { escrow: 'Pay in full, held safely', deposit_balance: `${d.dep}% now, rest on delivery`, milestones: `${d.stages.length} stages` }[d.type];
+          const nowAmt = d.type === 'deposit_balance' ? (p * d.dep) / 100 : 0;
+          return shell('Check and send', '', `
+            <div class="receipt">
+              <div class="receipt-top"><span class="avatar">${esc(initials(buyerName()))}</span><div><b>${esc(buyerName())}</b><span class="muted small">${d.buyerUser ? esc(d.buyerUser.handle) + ' \u00b7 on PayDuo' : 'Will get a link from you'}</span></div></div>
+              <dl>
+                <div><dt>${d.kind === 'goods' ? 'Item' : 'Service'}</dt><dd>${esc(d.title)}</dd></div>
+                <div><dt>Price</dt><dd>${money(p)}</dd></div>
+                <div><dt>How they pay</dt><dd>${how}</dd></div>
+                ${d.type === 'deposit_balance' ? `<div><dt>You get now</dt><dd>${money(nowAmt)}</dd></div><div><dt>Held until delivery</dt><dd>${money(p - nowAmt)}</dd></div>` : ''}
+                ${d.type === 'milestones' ? d.stages.map((s, i) => `<div><dt>Stage ${i + 1}: ${esc(s.title)}</dt><dd>${money(Number(s.amountCkb))}</dd></div>`).join('') : ''}
+                <div><dt>PayDuo fee</dt><dd>Free</dd></div>
+              </dl>
+            </div>
+            <label class="switch-row"><span><b>Keep 10% aside for disputes</b><span class="muted small">If something goes wrong, a reviewer can split the money fairly.</span></span>
+              <input type="checkbox" name="hold" ${d.hold ? 'checked' : ''} /><span class="switch" aria-hidden="true"></span></label>`, `Send to ${esc(buyerName())}`);
+        },
+        wire: (f) => f.hold.addEventListener('change', () => (d.hold = f.hold.checked)),
+        submit: async () => {
+          const body = {
+            type: d.type, title: d.title, description: d.desc, kind: d.kind,
+            holdbackPercent: d.hold ? 10 : 0, buyerHandle: d.buyer, buyerName: d.buyer.replace(/^@/, ''),
+          };
+          if (d.type === 'milestones') body.stages = d.stages.map((s) => ({ title: String(s.title).trim(), amountCkb: Number(s.amountCkb) }));
+          else body.priceCkb = Number(d.price);
+          if (d.type === 'deposit_balance') body.depositPercent = d.dep;
+          const r = await api('POST', '/api/orders', body);
+          UI.sound.success();
+          go(`/o/${r.order.id}?key=${encodeURIComponent(r.sellerKey)}&new=1`);
+        },
+      },
+    ];
+
+    function buyerCard() {
+      if (!d.buyer) return '';
+      if (d.buyerUser) return `<div class="who-card ok"><span class="avatar">${esc(initials(d.buyerUser.name))}</span><span><b>${esc(d.buyerUser.name)}</b><span class="muted small">${esc(d.buyerUser.handle)}</span></span><span class="who-tick">${UI.icons.check}</span></div>`;
+      return `<div class="who-card"><span class="avatar">${esc(initials(d.buyer))}</span><span><b>${esc(d.buyer.replace(/^@/, ''))}</b><span class="muted small">Not on PayDuo yet. You\u2019ll get a link to send them.</span></span></div>`;
+    }
+
+    function drawStages() {
+      const ms = $('#ms');
+      ms.innerHTML = d.stages.map((s, i) => `<div class="stage-edit">
+        <input class="input" data-i="${i}" data-k="title" value="${esc(s.title)}" placeholder="Stage ${i + 1}" aria-label="Stage ${i + 1} name" />
+        <input class="input num" data-i="${i}" data-k="amountCkb" value="${esc(s.amountCkb)}" placeholder="CKB" inputmode="decimal" aria-label="Stage ${i + 1} amount in CKB" />
+        <button type="button" class="icon-btn" data-del="${i}" aria-label="Remove stage ${i + 1}" ${d.stages.length < 2 ? 'disabled' : ''}>\u00d7</button></div>`).join('');
+      const tot = () => ($('#mstotal').textContent = `Total: ${fmt(total())} CKB${usd(total()) ? ` (${usd(total())})` : ''}`);
+      $$('input', ms).forEach((inp) => inp.addEventListener('input', () => { d.stages[inp.dataset.i][inp.dataset.k] = inp.value; tot(); }));
+      $$('[data-del]', ms).forEach((b) => b.addEventListener('click', () => { d.stages.splice(Number(b.dataset.del), 1); drawStages(); }));
+      $('#addms').onclick = () => { d.stages.push({ title: '', amountCkb: '' }); drawStages(); };
+      tot();
+    }
+
+    function save(f) { if (steps[step].save) steps[step].save(f); }
+
+    function draw() {
+      view.innerHTML = steps[step].draw();
+      const f = $('#wf');
+      steps[step].wire(f);
+      $('#wback').addEventListener('click', () => { save(f); if (step) { step--; draw(); } else go('/'); });
+      f.addEventListener('submit', (e) => {
+        e.preventDefault();
+        save(f);
+        const err = steps[step].check ? steps[step].check() : '';
+        if (err) { $('#werr').textContent = err; UI.sound.error(); return; }
+        if (steps[step].submit) return busy(f.querySelector('button[type=submit]'), steps[step].submit);
+        step++;
+        UI.sound.whoosh();
+        draw();
       });
-    });
+      const first = f.querySelector('input:not([type=checkbox])');
+      if (first && step < 2) first.focus({ preventScroll: true });
+    }
+    draw();
   }
 
   // ---------- Deal lists ----------
@@ -793,6 +906,12 @@
     const done = orders.filter((o) => !['awaiting_deposit', 'active'].includes(o.status));
     const block = (title, list, emptyMsg) => `<section class="section"><div class="section-head"><h2>${title}</h2></div>
       ${list.length ? `<ul class="list">${list.map(dealRow).join('')}</ul>` : `<div class="empty">${emptyMsg}</div>`}</section>`;
+    if (!orders.length) {
+      view.innerHTML = `<div class="narrow">${topbar()}<div class="page-head"><h1>Deals</h1></div>
+        <div class="empty-art">${UI.art.box({ size: 8 })}<p><b>No deals yet</b></p><p class="muted">Selling something? Start a safe deal and send it to your buyer. Their money is held until they get it.</p>
+        <a href="/new" data-link class="btn btn-volt">Start a deal</a></div></div>`;
+      return;
+    }
     view.innerHTML = `<div class="narrow">${topbar()}
       <div class="page-head"><h1>Deals</h1></div>
       ${block('Waiting for you', needs, 'Nothing needs you right now.')}
@@ -805,7 +924,7 @@
     const view = $('#view');
     const act = await api('GET', '/api/wallet/activity');
     view.innerHTML = `<div class="narrow">${topbar()}<div class="page-head"><h1>Activity</h1></div>
-      ${act.length ? `<ul class="list">${act.map(activityRow).join('')}</ul>` : `<div class="empty">Nothing yet.</div>`}</div>`;
+      ${act.length ? `<ul class="list">${act.map(activityRow).join('')}</ul>` : `<div class="empty-art">${UI.art.receipt({ size: 8 })}<p><b>Nothing here yet</b></p><p class="muted">Every payment in and out of your wallet will show up here.</p></div>`}</div>`;
   }
 
   // ---------- One deal ----------
@@ -1068,7 +1187,10 @@
           <span><span class="row-title">${esc(p.stage)}</span><span class="row-sub">${p.at ? ago(p.at) : ''}</span></span>
           <span class="row-amt"><span class="num">${fmt(p.amountCkb)}</span> CKB<br><button class="link-btn small" data-verify="${i}">Check</button></span></li>`).join('')}</ul>` : `<div class="empty">No paid deals yet.</div>`}
       </section>
-      ${mine ? `<div class="btn-row" style="margin-top:28px"><button class="btn btn-ghost" id="lo">Log out</button></div>` : ''}</div>`;
+      ${mine ? `<section class="section"><div class="section-head"><h2>Settings</h2></div>
+        <label class="switch-row"><span class="sr-ico">${UI.sound.enabled() ? UI.icons.sound : UI.icons.mute}</span><span><b>Sounds</b><span class="muted small">Little sounds when money moves</span></span>
+          <input type="checkbox" id="snd" ${UI.sound.enabled() ? 'checked' : ''} /><span class="switch" aria-hidden="true"></span></label>
+        <button class="btn btn-ghost btn-block logout" id="lo">${UI.icons.logout}Log out</button></section>` : ''}</div>`;
     $$('[data-verify]').forEach((btn) => btn.addEventListener('click', async () => {
       const p = rep.proofs[Number(btn.dataset.verify)];
       const h = await sha256Hex(p.preimage);
@@ -1078,6 +1200,12 @@
     }));
     const lo = $('#lo');
     if (lo) lo.addEventListener('click', () => logout());
+    const snd = $('#snd');
+    if (snd) snd.addEventListener('change', () => {
+      UI.sound.set(snd.checked);
+      snd.closest('.switch-row').querySelector('.sr-ico').innerHTML = snd.checked ? UI.icons.sound : UI.icons.mute;
+      if (snd.checked) UI.sound.success();
+    });
   }
 
   // ---------- Reviewer ----------
