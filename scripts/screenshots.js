@@ -1,5 +1,5 @@
 // Takes the README screenshots from the live PayDuo site.
-//   npm i playwright && npx playwright install chromium
+//   npm i playwright   (uses your installed Chrome or Edge)
 //   node screenshots.js [site] [api] [outDir]
 // It logs in with the public demo accounts and creates one unpaid sample deal (Tolu selling to anyone).
 const { chromium } = require('playwright');
@@ -38,7 +38,12 @@ async function call(method, p, body, headers = {}) {
   const buyerKey = full.buyerKey;
   const sellerKey = made.sellerKey;
 
-  const browser = await chromium.launch();
+  // Use the Chrome or Edge already on this computer, so nothing big has to download.
+  let browser;
+  for (const channel of ['chrome', 'msedge', undefined]) {
+    try { browser = await chromium.launch(channel ? { channel } : {}); console.log('Using', channel || 'Playwright Chromium'); break; } catch { /* try the next one */ }
+  }
+  if (!browser) throw new Error('No browser found. Install Google Chrome, or run: npx playwright install chromium');
   const desktop = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 };
   const mobile = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 
