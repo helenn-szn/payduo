@@ -949,37 +949,92 @@
   async function viewProof() {
     const view = $('#view');
     document.body.classList.add('landing-on');
+    const mine = new URLSearchParams(location.search).get('deal');
     view.innerHTML = '<div class="land"><p class="muted">Asking the PayDuo Fiber hub…</p></div>';
     const p = await api('GET', '/api/proof', undefined, { wallet: false });
     const tx = (h) => `<a href="https://pudge.explorer.nervos.org/transaction/${esc(h)}" target="_blank" rel="noopener" class="num">${esc(h.slice(0, 10))}…${esc(h.slice(-6))}</a>`;
-    const short = (h) => `<span class="num">${esc(String(h).slice(0, 10))}…${esc(String(h).slice(-6))}</span>`;
-    const when = (t) => (t ? new Date(t).toLocaleString() : '');
+    const short = (h) => `<span class="num" title="${esc(h)}">${esc(String(h).slice(0, 10))}…${esc(String(h).slice(-6))}</span>`;
+    const when = (t) => (t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+    const gap = (a, b) => { if (!a || !b) return ''; const s = Math.max(0, Math.round((b - a) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; };
     const chans = (p.hub && p.hub.channels) || [];
+    const inv = p.invariants || [];
+    const allOk = inv.length && inv.every((r) => r.ok);
+    const timeline = (l) => {
+      const steps = [];
+      if (l.kind === 'deposit') return `<span class="muted small">Plain invoice, paid straight through ${when(l.at)}</span>`;
+      if (l.createdAt) steps.push(`<span><code>new_invoice</code> ${when(l.createdAt)}</span>`);
+      if (l.receivedAt) steps.push(`<span><code>send_payment</code> → held${l.createdAt ? ` after ${gap(l.createdAt, l.receivedAt)}` : ''}</span>`);
+      if (l.settledAt) steps.push(`<span><code>settle_invoice</code>${l.settleMs != null ? ` in ${l.settleMs} ms` : ''}${l.receivedAt ? `, ${gap(l.receivedAt, l.settledAt)} after locking` : ''}</span>`);
+      if (l.cancelledAt) steps.push(`<span><code>cancel_invoice</code>${l.cancelMs != null ? ` in ${l.cancelMs} ms` : ''}</span>`);
+      return `<div class="tl">${steps.join('<i>›</i>')}</div>`;
+    };
+    const label = (l) => (l.status === 'Paid' ? (l.kind === 'deposit' ? 'Deposit paid' : 'Released') : l.status === 'Cancelled' ? 'Refunded' : 'Locked now');
     view.innerHTML = `<div class="land proof-page">
       <header class="land-top"><a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 2 })}</span><span class="brand-word">PAYDUO</span></a><div class="land-auth"><a href="/" data-link class="btn btn-ghost btn-sm">Back to PayDuo</a></div></header>
       <h1 class="proof-h">Live proof</h1>
-      <p>Read straight from PayDuo's Fiber hub on the CKB ${esc(p.network)} when you opened this page (${esc(when(p.checkedAt))}). No names, keys or secrets are shown. Every funding transaction opens on the public CKB explorer.</p>
+      <p>Read from PayDuo's Fiber hub and deal engine on the CKB ${esc(p.network)} at ${esc(when(p.checkedAt))}. Nothing here is typed in by hand. No names, keys or secrets are shown.</p>
       ${p.hubError ? `<div class="empty">${esc(p.hubError)}</div>` : ''}
       <dl class="fiber-facts proof-facts">
-        <div><dt>${esc(p.wallets ?? '—')}</dt><dd>PayDuo wallets, each its own Fiber node</dd></div>
+        <div><dt>${esc(p.wallets ?? '—')}</dt><dd>wallets, each its own Fiber node${p.ownWallets ? ` (${p.ownWallets} running in users\u2019 browsers)` : ''}</dd></div>
         <div><dt>${chans.length}</dt><dd>payment channels on the hub</dd></div>
-        <div><dt>${p.holds ? p.holds.released : 0}</dt><dd>locked payments released to sellers</dd></div>
-        <div><dt>${p.holds ? p.holds.refunded : 0}</dt><dd>locked payments refunded to buyers</dd></div>
+        <div><dt>${p.holds ? p.holds.released : 0}</dt><dd>locks released to sellers</dd></div>
+        <div><dt>${p.holds ? p.holds.refunded : 0}</dt><dd>locks refunded to buyers</dd></div>
       </dl>
-      ${p.hub ? `<section class="land-sec"><h2>The hub node</h2>
-        <table class="ptable"><tr><th>Fiber version</th><td>fnn ${esc(p.hub.version || '?')}</td></tr><tr><th>Node ID</th><td class="num wrap">${esc(p.hub.nodeId || '?')}</td></tr><tr><th>Connected peers</th><td>${esc(p.hub.peers)}</td></tr></table>
-        <h3>Channels</h3>
-        <table class="ptable"><thead><tr><th>State</th><th>Size</th><th>Funding transaction</th></tr></thead><tbody>
-        ${chans.map((c) => `<tr><td>${/ready/i.test(c.state || '') ? 'Open' : esc((c.state || '').replace(/_/g, ' ').toLowerCase())}</td><td class="num">${Number(c.capacityCkb).toLocaleString()} CKB</td><td>${c.fundingTx ? tx(c.fundingTx) : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No channels yet</td></tr>'}
-        </tbody></table></section>` : ''}
+
+      <section class="land-sec"><h2>How a lock works</h2>
+        <p>Every deal payment is a Fiber <b>hold invoice</b>. The money leaves the buyer, but the seller can't take it until PayDuo reveals a secret, and PayDuo only does that when the buyer releases.</p>
+        <ol class="hold-flow">
+          <li><b>Lock created</b><code>new_invoice</code><span>The seller's node makes an invoice with only the secret's fingerprint (payment hash). The engine keeps the secret, encrypted.</span></li>
+          <li><b>Buyer pays</b><code>send_payment</code><span>The payment travels to the seller's node and stops there, held. Status: <i>Received</i>.</span></li>
+          <li class="ok"><b>Release</b><code>settle_invoice</code><span>Buyer confirms → the secret is handed over → the seller is paid. Final.</span></li>
+          <li class="refund"><b>Or refund</b><code>cancel_invoice</code><span>Deadline missed, deal cancelled, or reviewer decides → the held payment unwinds to the buyer.</span></li>
+        </ol>
+      </section>
+
+      <section class="land-sec"><h2>Money rules, checked now</h2>
+        <p>${allOk ? 'Every rule holds across all deals on this server.' : 'Some rules are failing. They are shown in red.'} The same checks run in the automated tests.</p>
+        <ul class="rules">${inv.map((r) => `<li class="${r.ok ? 'ok' : 'bad'}"><span class="rb">${r.ok ? '\u2713' : '\u2715'}</span><span>${esc(r.rule)}${r.ok ? '' : ` <b>${r.failing} failing</b>`}</span></li>`).join('')}</ul>
+      </section>
+
       <section class="land-sec"><h2>Latest locked payments</h2>
-        <p>Each deal payment is a Fiber hold invoice. "Released" means the buyer confirmed and the seller was paid; "Refunded" means the lock was cancelled and the buyer got it back.</p>
-        <table class="ptable"><thead><tr><th>Status</th><th>Amount</th><th>Payment hash</th><th>When</th></tr></thead><tbody>
-        ${(p.recent || []).map((l) => `<tr><td>${l.status === 'Paid' ? (l.kind === 'deposit' ? 'Deposit paid' : 'Released') : l.status === 'Cancelled' ? 'Refunded' : 'Locked now'}</td><td class="num">${esc(l.amountCkb)} CKB</td><td>${short(l.paymentHash)}</td><td class="muted small">${esc(when(l.at))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No locked payments yet</td></tr>'}
-        </tbody></table></section>
-      <footer class="land-foot"><p><b>Honest note:</b> this is the CKB testnet, so the CKB here has no money value. Bank transfer and card top-ups in the app are simulated.</p></footer>
+        ${mine ? `<p>Your deal <b class="num">${esc(mine)}</b> is highlighted.</p>` : '<p>Each row is one Fiber invoice, with the calls that moved it and how long they took.</p>'}
+        <div class="ptable-wrap"><table class="ptable"><thead><tr><th>Deal</th><th>Status</th><th>Amount</th><th>Payment hash</th><th>What happened</th></tr></thead><tbody>
+        ${(p.recent || []).map((l) => `<tr class="${mine && l.deal === mine.slice(0, 6) ? 'mine' : ''}"><td class="num">${esc(l.deal)}</td><td>${label(l)}</td><td class="num">${esc(l.amountCkb)} CKB</td><td>${short(l.paymentHash)}</td><td>${timeline(l)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No locked payments yet</td></tr>'}
+        </tbody></table></div>
+      </section>
+
+      ${p.hub ? `<section class="land-sec"><h2>The hub node</h2>
+        <p>The hub routes payments between wallets. PayDuo runs it, so today every route passes through one operator we control (see below).</p>
+        <table class="ptable"><tr><th>Fiber version</th><td>fnn ${esc(p.hub.version || '?')}</td></tr><tr><th>Node ID</th><td class="num wrap">${esc(p.hub.nodeId || '?')}</td></tr><tr><th>Connected peers</th><td>${esc(p.hub.peers)}</td></tr></table>
+        <div class="ptable-wrap"><table class="ptable"><thead><tr><th>State</th><th>Size</th><th>Funding transaction</th></tr></thead><tbody>
+        ${chans.map((c) => `<tr><td>${/ready/i.test(c.state || '') ? 'Open' : esc((c.state || '').replace(/_/g, ' ').toLowerCase())}</td><td class="num">${Number(c.capacityCkb).toLocaleString()} CKB</td><td>${c.fundingTx ? tx(c.fundingTx) : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No channels yet</td></tr>'}
+        </tbody></table></div></section>` : ''}
+
+      <section class="land-sec"><h2>What is real, and what isn't</h2>
+        <div class="ptable-wrap"><table class="ptable"><thead><tr><th>Part</th><th>Status</th></tr></thead><tbody>
+          <tr><td>Fiber nodes, channels, hold-invoice locks, releases, refunds</td><td><b class="real">Real</b> on the CKB testnet</td></tr>
+          <tr><td>Wallet sends and receives, account numbers, payment links, QR</td><td><b class="real">Real</b> Fiber payments</td></tr>
+          <tr><td>Starter CKB and channel funding</td><td><b class="real">Real</b> on-chain testnet transactions</td></tr>
+          <tr><td>"Keep my own keys" wallet</td><td><b class="real">Real</b> Fiber node in the browser (fiber-js 0.10.1)</td></tr>
+          <tr><td>Exchange rates</td><td><b class="real">Real</b>, live, refreshed every 12 hours</td></tr>
+          <tr><td>Bank transfer in and out, card top-up</td><td><b class="sim">Simulated</b>: no bank partner yet</td></tr>
+          <tr><td>The money</td><td><b class="sim">Testnet CKB</b>, no value</td></tr>
+        </tbody></table></div>
+        <h3>What this proof does not show</h3>
+        <ul class="notes">
+          <li><b>Mainnet.</b> Everything here is on the testnet.</li>
+          <li><b>Independent operators.</b> The hub and the hosted wallets all run on PayDuo's server. Payments are hub-routed, not routed across other people's nodes.</li>
+          <li><b>Non-custodial hosted wallets.</b> Normal PayDuo wallets keep their node key on our server (encrypted, master key in Azure Key Vault), so PayDuo could move that money. Only "Keep my own keys" wallets are outside our control.</li>
+          <li><b>Real bank rails.</b> Naira in and out is simulated.</li>
+          <li><b>The newest Fiber.</b> Our server nodes run fnn ${esc((p.hub && p.hub.version) || '0.9')}; the browser wallet runs 0.10.1 and talks to them using the older channel format.</li>
+        </ul>
+      </section>
+      <footer class="land-foot"><p class="muted small">Source code and the full write-up are shared with the judges. <a href="/" data-link>Back to PayDuo</a></p></footer>
     </div>`;
+    const m = $('tr.mine');
+    if (m) m.scrollIntoView({ block: 'center' });
   }
+
 
   // ---------- Keep my own keys: a Fiber node in this browser ----------
   // The node's keys are made here and saved in this browser only, locked with the user's own
@@ -1771,6 +1826,7 @@
       view.innerHTML = `<div class="wide wizard role-page">
         <button type="button" class="back back-btn" id="cback">${UI.icons.back}Cancel</button>
         <div class="page-head"><h1>Start a safe deal</h1><p class="muted">Either side can start. Money is held safely until the buyer gets what they paid for.</p></div>
+        <a class="sample-link" href="/new?sample=1" data-link>${UI.icons.item}<span><b>Just trying PayDuo?</b> <span class="muted">Use a ready-made sample deal</span></span><span class="chev">›</span></a>
         <div class="role-grid">
           <button type="button" class="role-card" data-mode="sell">
             <span class="role-art">${UI.art.box({ size: 6 })}</span>
@@ -1798,7 +1854,16 @@
     }
     const baseSteps = [...steps];
     const qMode = new URLSearchParams(location.search).get('mode');
-    if (qMode === 'sell' || qMode === 'buy') { d.mode = qMode; steps = BUY() ? [sellerStep, ...baseSteps] : [...baseSteps]; draw(); } else choose();
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('sample') === '1' && qMode !== 'buy') {
+      // Judge mode: a ready-made deal, small enough for the testnet, opened at the review step.
+      Object.assign(d, { mode: 'sell', kind: 'goods', title: 'Owanbe dress (sample deal)', desc: 'Made-to-measure aso-oke owanbe dress, gold and wine, size 12. Ready in 10 days, sent by GIG Logistics.', type: 'deposit_balance', dep: 40 });
+      const v = rate ? toCur(300, d.cur) : 300;
+      d.price = String(v >= 1000 ? Math.round(v / 100) * 100 : Math.round(v * 100) / 100);
+      steps = [...baseSteps];
+      step = steps.length - 1;
+      draw();
+    } else if (qMode === 'sell' || qMode === 'buy') { d.mode = qMode; steps = BUY() ? [sellerStep, ...baseSteps] : [...baseSteps]; draw(); } else choose();
   }
 
   // ---------- Deal lists ----------
@@ -1898,6 +1963,7 @@
             ${o.deposit ? depositStep(o, role) : ''}
             ${o.stages.map((s) => stageStep(o, s, role)).join('')}
           </ol>
+          ${o.stages.some((st) => ['released', 'refunded', 'split', 'locked', 'shipped', 'delivered', 'submitted', 'disputed'].includes(st.status)) ? `<p class="proof-link"><a href="/proof?deal=${esc(o.id.slice(0, 6))}">${UI.icons.lock} See this deal's locks on the live proof page</a></p>` : ''}
           <details class="more"><summary>Deal history</summary>
             <p class="muted small">${role === 'seller' || role === 'buyer' ? `<a href="/u/${encodeURIComponent((role === 'seller' ? o.buyerHandle : o.sellerHandle) || '')}" data-link class="link-btn">See ${esc(role === 'seller' ? o.buyerName : o.sellerName)}'s record</a>` : ''}</p>
             <ul class="history" style="margin-top:8px">

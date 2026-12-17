@@ -612,6 +612,45 @@ async function main() {
     assert.strictEqual(after.balance.availableCkb, 0);
   });
 
+  await test('Money rules: every invariant holds across all deals made in these tests', async () => {
+    const proof = await ok('GET', '/api/proof', {});
+    assert.ok(proof.invariants.length >= 7);
+    const bad = proof.invariants.filter((r) => !r.ok);
+    assert.deepStrictEqual(bad, []);
+  });
+
+  await test('Settle and cancel are safe to retry when the node\u2019s answer is lost', async () => {
+    const { Engine } = require('../src/engine');
+    const fake = (settleOk, statusAfter) => ({
+      node: () => ({
+        settleInvoice: async () => { if (!settleOk) throw new Error('timeout'); },
+        cancelInvoice: async () => { if (!settleOk) throw new Error('timeout'); },
+        getInvoice: async () => ({ status: statusAfter }),
+      }),
+      log() {},
+    });
+    // The call reached the node but the reply was lost: the node says Paid, so the lock is Paid.
+    const lock = { status: 'Received', paymentHash: '0x1', preimage: '0x2', amountCkb: 1 };
+    await Engine.prototype.settleLock.call(fake(false, 'Paid'), {}, lock);
+    assert.strictEqual(lock.status, 'Paid');
+    // Already settled: a second call does nothing.
+    await Engine.prototype.settleLock.call(fake(false, 'Received'), {}, lock);
+    // The node really didn't settle: the error surfaces and the lock stays held.
+    const lock2 = { status: 'Received', paymentHash: '0x3', preimage: '0x4', amountCkb: 1 };
+    await assert.rejects(Engine.prototype.settleLock.call(fake(false, 'Received'), {}, lock2));
+    assert.strictEqual(lock2.status, 'Received');
+    // A release that failed is remembered, and finishing it later clears the reminder.
+    const st = { status: 'delivered', locks: [lock2], amountCkb: 1, index: 0 };
+    const eng = fake(false, 'Received');
+    await assert.rejects(Engine.prototype.release.call(Object.assign(eng, { settleLock: Engine.prototype.settleLock }), {}, st, 'Buyer released'));
+    assert.strictEqual(st.pending.action, 'release');
+    assert.strictEqual(st.status, 'delivered');
+    const eng2 = fake(true, 'Paid');
+    await Engine.prototype.release.call(Object.assign(eng2, { settleLock: Engine.prototype.settleLock }), {}, st, 'Buyer released');
+    assert.strictEqual(st.status, 'released');
+    assert.strictEqual(st.pending, undefined);
+  });
+
   A.server.close();
   hook.close();
   servers.forEach((s) => s.close());

@@ -20,7 +20,7 @@ const { makeAudit } = require('./src/audit');
 const { Rates } = require('./src/rates');
 const { WalletRegistry, WalletService, publicWallet, myWallet } = require('./src/wallets');
 const { WalletHost } = require('./src/wallet-host');
-const { Engine, publicView, roleFor, httpError } = require('./src/engine');
+const { Engine, publicView, checkInvariants, roleFor, httpError } = require('./src/engine');
 
 function loadConfig() {
   const file =
@@ -395,16 +395,26 @@ function createApp(config) {
     const orders = Object.values(store.data.orders || {});
     const locks = [];
     for (const o of orders) {
-      if (o.deposit && o.deposit.paymentHash && o.deposit.status === 'Paid') locks.push({ kind: 'deposit', amountCkb: o.deposit.amountCkb, paymentHash: o.deposit.paymentHash, status: 'Paid', at: o.deposit.paidAt });
+      const deal = o.id.slice(0, 6);
+      if (o.deposit && o.deposit.paymentHash && o.deposit.status === 'Paid') locks.push({ deal, kind: 'deposit', amountCkb: o.deposit.amountCkb, paymentHash: o.deposit.paymentHash, status: 'Paid', at: o.deposit.paidAt });
       for (const st of o.stages || []) for (const l of st.locks || []) {
-        if (['Paid', 'Cancelled', 'Received'].includes(l.status)) locks.push({ kind: 'hold', amountCkb: l.amountCkb, paymentHash: l.paymentHash, status: l.status, at: l.settledAt || st.requestedAt });
+        if (!['Paid', 'Cancelled', 'Received'].includes(l.status)) continue;
+        locks.push({
+          deal, kind: 'hold', amountCkb: l.amountCkb, paymentHash: l.paymentHash, status: l.status,
+          createdAt: l.createdAt || null, receivedAt: l.receivedAt || st.lockedAt || null,
+          settledAt: l.settledAt || null, cancelledAt: l.cancelledAt || null,
+          settleMs: l.settleMs ?? null, cancelMs: l.cancelMs ?? null,
+          at: l.settledAt || l.cancelledAt || l.receivedAt || st.lockedAt || st.requestedAt,
+        });
       }
     }
-    locks.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    locks.sort((a, b) => (b.at || 0) - (a.at || 0));
     p.deals = orders.length;
     p.wallets = registry.list ? registry.list().length : undefined;
     p.holds = { released: locks.filter((l) => l.status === 'Paid' && l.kind === 'hold').length, refunded: locks.filter((l) => l.status === 'Cancelled').length, lockedNow: locks.filter((l) => l.status === 'Received').length };
-    p.recent = locks.slice(0, 12);
+    p.recent = locks.slice(0, 15);
+    p.invariants = checkInvariants(orders);
+    p.ownWallets = Object.values(store.data.own || {}).filter((x) => x.ownNodePubkey).length;
     return p;
   }));
   app.get('/api/admin/host', route(async (req) => {

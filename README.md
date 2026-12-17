@@ -13,11 +13,11 @@ A wallet app where the money for a deal waits in the middle, locked on Fiber Net
 ## Judges' 2-minute test
 
 1. Open https://payduo.vercel.app in two browser windows (one normal, one private).
-2. Window 1: **Try as Tolu, the seller.** Tap **New deal → I'm selling**, type an item and a price in your own currency, choose **Lock it all**, and create the deal. Copy the payment link.
+2. Window 1: **Try as Tolu, the seller.** Tap **New deal → Just trying PayDuo? Use a ready-made sample deal → Create payment link**. (Or make your own: item, price in your currency, and how the buyer pays.) Copy the payment link.
 3. Window 2: **Try as Ada, the buyer.** Paste the link, tap **Pay and lock**, enter the demo PIN shown on the landing page.
 4. Both windows now show **Money locked**. Tolu's balance shows it as locked (pixel hatching), not spendable.
 5. Tolu taps **Mark as shipped**. Ada taps **Check and release** → PIN. Tolu's balance jumps within seconds.
-6. Open https://payduo.vercel.app/proof and see the payment hash of the lock you just released.
+6. On the deal page tap **See this deal's locks on the live proof page**: your deal is highlighted, with each Fiber call (`new_invoice` → `send_payment` → `settle_invoice`), its timing, and the money rules checked live.
 
 Try **Report a problem** instead of releasing to see the money stay locked while a reviewer decides.
 
@@ -79,7 +79,9 @@ Other Fiber/CKB pieces:
 - **Every user wallet is its own `fnn` node.** Sign-up starts a node, funds it with starter test CKB on chain, and the hub (`connect_peer` + `open_channel`) opens a channel to it. The setup screen shows each step.
 - **Hub ("PayDuo vault")** routes payments between wallets and acts as the bank-transfer desk.
 - **Withdraw to a CKB address** closes out to chain; bank withdraw and top-up go through the hub at the live NGN rate.
-- Node: `fnn v0.9.0`, CKB Pudge testnet.
+- Server nodes: `fnn v0.9.0` on the CKB Pudge testnet. Browser wallets: `fiber-js 0.10.1`, connecting to the hub over secure websockets. Why the hub model and these versions: [docs/DESIGN.md §5](docs/DESIGN.md).
+
+Full design (state machine, money rules, failure handling, key custody): **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine, hold invoices), `src/wallet-host.js` (starting nodes, channels, starter CKB), `src/wallets.js` (accounts, PINs, sessions), `server.js` (HTTP API, see `API.md`).
 
@@ -93,13 +95,23 @@ Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine,
 | Channels between hub and wallets | **Real**, funding transactions on the CKB testnet explorer (see /proof) |
 | Hold-invoice locks, releases and refunds | **Real** `new_invoice` / `send_payment` / `settle_invoice` / `cancel_invoice` |
 | Sign-up → node → starter CKB → channel | **Real**, takes 2–5 minutes on testnet |
+| "Keep my own keys" wallet | **Real** Fiber node in the user's browser (fiber-js 0.10.1, WASM), keys never leave the device |
 | Wallet sends, receives, account numbers, QR, payment links | **Real** Fiber payments |
 | Exchange rates | **Real**, live from open.er-api.com, refreshed every 12 h |
 | Bank transfer in / out, card top-up | **Simulated**: no bank partner yet; the hub pays/receives test CKB at the live rate |
 | Money | **Testnet CKB**, no value |
 | Reviewer for disputes | **Real** flow, but the reviewer is us |
 
-**Who holds the keys (important).** Today each user's Fiber node runs on the PayDuo server, with its key encrypted (AES-256-GCM) and the master key in Azure Key Vault. That means PayDuo *could* move users' money: it's a hosted wallet, like most fintech apps. The deal rules stop the seller and buyer from cheating each other, but users still trust us. Fixing this is the first item on the roadmap: a **"Keep my own keys"** wallet where the Fiber node runs in the user's own browser.
+**Who holds the keys (important).**
+
+| | Hosted wallet (default) | Keep my own keys (Profile → Keep my own keys) |
+| --- | --- | --- |
+| Where the Fiber node runs | PayDuo's server | The user's browser (fiber-js / WASM) |
+| Where the keys are | Our server, encrypted; master key in Azure Key Vault | Only that browser, locked by the user's password (+ backup file) |
+| Can PayDuo spend the wallet's money? | **Yes, technically.** It's a hosted wallet, like most fintech apps | **No** |
+| Can PayDuo settle or refund a deal lock? | Yes: that's the escrow role | Yes, for locks it holds the secret for. Same escrow role |
+
+The deal rules stop the buyer and seller from cheating each other. With hosted wallets, users still trust PayDuo itself; "Keep my own keys" removes that for the wallet. Details and the diagram: [docs/DESIGN.md §6](docs/DESIGN.md).
 
 **Security work done:** password login (scrypt), 4-digit transaction PIN on every money action (easy PINs refused), lockouts, rate limits, expiring sessions, encrypted data store, per-user node passwords sealed, secrets in Azure Key Vault (VM managed identity), security headers / CSP, audit log, nightly backups.
 
@@ -114,7 +126,7 @@ Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine,
 
 ## Roadmap
 
-1. **Keep my own keys:** the user's Fiber node runs in their browser (fiber-js / WASM), PayDuo only holds the deal secret.
+1. **Keep my own keys for everyone:** it's built (a browser node, below). Next is making it the default on phones, with a recovery phrase, and moving the server nodes to fnn 0.10.1.
 2. A real NGN bank partner for transfers in and out, and **stablecoin (RUSD) balances** so prices don't move with CKB.
 3. Dispute evidence from delivery partners (GIG, Kwik) to auto-release.
 4. Mainnet pilot with 20 Lagos sellers.
@@ -128,4 +140,4 @@ AI tools (Claude) were used for coding help, design and documentation, as the ha
 
 ## Run it yourself
 
-See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 39 checks of every money rule.
+See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 41 checks, including the live money rules and safe retries (summary in [docs/DESIGN.md §7](docs/DESIGN.md)).

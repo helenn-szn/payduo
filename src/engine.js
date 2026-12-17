@@ -358,6 +358,7 @@ class Engine {
           preimage: secret.preimage, // the secret: never shown until the money is released
           invoiceAddress: inv.invoice_address,
           status: 'Open',
+          createdAt: now(), // new_invoice returned
         });
       }
       st.status = 'awaiting_payment';
@@ -385,6 +386,7 @@ class Engine {
     for (;;) {
       for (const lock of st.locks) {
         const inv = await this.node(order).getInvoice(lock.paymentHash);
+        if (inv.status === 'Received' && lock.status !== 'Received') lock.receivedAt = now(); // the buyer's send_payment arrived and is held
         lock.status = inv.status;
       }
       const statuses = st.locks.map((l) => l.status);
@@ -554,27 +556,49 @@ class Engine {
 
   // ---------- The only ways locked money can move ----------
 
+  // Both are safe to call again after a failure: a lock that the node already settled or cancelled
+  // (for example, the call reached the node but the answer was lost) is recognised, not done twice.
   async settleLock(order, lock) {
-    await this.node(order).settleInvoice(lock.paymentHash, lock.preimage);
+    if (lock.status === 'Paid') return;
+    const t0 = Date.now();
+    try {
+      await this.node(order).settleInvoice(lock.paymentHash, lock.preimage);
+    } catch (err) {
+      const inv = await this.node(order).getInvoice(lock.paymentHash).catch(() => null);
+      if (!inv || inv.status !== 'Paid') throw err;
+    }
     lock.status = 'Paid';
     lock.settledAt = now();
+    lock.settleMs = Date.now() - t0;
   }
 
   async cancelLock(order, lock) {
-    await this.node(order).cancelInvoice(lock.paymentHash);
+    if (lock.status === 'Cancelled') return;
+    const t0 = Date.now();
+    try {
+      await this.node(order).cancelInvoice(lock.paymentHash);
+    } catch (err) {
+      const inv = await this.node(order).getInvoice(lock.paymentHash).catch(() => null);
+      if (!inv || inv.status !== 'Cancelled') throw err;
+    }
     lock.status = 'Cancelled';
     lock.cancelledAt = now();
+    lock.cancelMs = Date.now() - t0;
   }
 
   async release(order, st, why) {
+    st.pending = { action: 'release', why, since: st.pending ? st.pending.since : now() };
     for (const lock of st.locks) await this.settleLock(order, lock);
+    delete st.pending;
     st.status = 'released';
     st.closedAt = now();
     this.log(order, 'released', `${why}. ${st.amountCkb} CKB released to the seller. Final: it cannot be reversed.`, st.index);
   }
 
   async refund(order, st, why) {
+    st.pending = { action: 'refund', why, since: st.pending ? st.pending.since : now() };
     for (const lock of st.locks) await this.cancelLock(order, lock);
+    delete st.pending;
     st.status = 'refunded';
     st.closedAt = now();
     this.log(order, 'refunded', `${why}. ${st.amountCkb} CKB returned to the buyer.`, st.index);
@@ -583,8 +607,10 @@ class Engine {
   async split(order, st, why) {
     const main = st.locks.find((l) => l.label === 'main');
     const hold = st.locks.find((l) => l.label === 'holdback');
+    st.pending = { action: 'split', why, since: st.pending ? st.pending.since : now() };
     await this.settleLock(order, main);
     await this.cancelLock(order, hold);
+    delete st.pending;
     st.status = 'split';
     st.closedAt = now();
     this.log(order, 'split', `${why}. ${main.amountCkb} CKB to the seller, ${hold.amountCkb} CKB back to the buyer.`, st.index);
@@ -608,6 +634,12 @@ class Engine {
   async applyRules(order) {
     if (order.status === 'awaiting_deposit') return this.refreshDeposit(order);
     for (const st of order.stages) {
+      // A release, refund or split was decided but the node didn't answer: finish it now.
+      if (st.pending) {
+        const { action, why } = st.pending;
+        await this[action](order, st, `${why} (finished after a retry)`);
+        continue;
+      }
       if (st.status === 'awaiting_payment') {
         await this.refreshStageLock(order, st);
         continue;
@@ -713,4 +745,47 @@ function publicView(order, role) {
   return o;
 }
 
-module.exports = { Engine, publicView, roleFor, httpError, slug, STAGE_FINAL };
+// ---------- Money rules that must always hold (checked by /api/proof and the self-test) ----------
+function checkInvariants(orders) {
+  const fails = [];
+  const rules = [
+    ['locked-means-held', 'A stage shown as locked has every one of its hold invoices in Received (paid by the buyer, not yet claimable).'],
+    ['released-means-settled', 'A released stage has every hold invoice settled (Paid). Nothing is marked released without settle_invoice.'],
+    ['refunded-means-cancelled', 'A refunded stage has every hold invoice cancelled, so the buyer got it back.'],
+    ['split-adds-up', 'A split stage settled exactly the main part and cancelled exactly the kept-back part.'],
+    ['amounts-add-up', 'Each stage\u2019s locks add up to the stage amount, and deposit + stages add up to the price.'],
+    ['no-secret-before-release', 'No lock is settled without its secret, and no secret belongs to two locks.'],
+    ['no-stuck-decisions', 'No release or refund has been waiting on the node for more than 10 minutes.'],
+  ];
+  const seen = new Set();
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  for (const o of orders) {
+    const sum = (o.deposit ? o.deposit.amountCkb : o.plannedDepositCkb || 0) + o.stages.reduce((a, st) => a + st.amountCkb, 0);
+    if (!near(sum, o.priceCkb)) fails.push(['amounts-add-up', o.id]);
+    for (const st of o.stages) {
+      const ls = st.locks || [];
+      if (ls.length && !near(ls.reduce((a, l) => a + l.amountCkb, 0), st.amountCkb)) fails.push(['amounts-add-up', o.id]);
+      for (const l of ls) {
+        if (l.paymentHash && seen.has(l.paymentHash)) fails.push(['no-secret-before-release', o.id]);
+        seen.add(l.paymentHash);
+        if (l.status === 'Paid' && !l.preimage) fails.push(['no-secret-before-release', o.id]);
+      }
+      if (st.pending && now() - st.pending.since > 10 * 60 * 1000) fails.push(['no-stuck-decisions', o.id]);
+      if (st.pending) continue;
+      if (STAGE_MONEY_LOCKED.has(st.status) && !ls.every((l) => l.status === 'Received')) fails.push(['locked-means-held', o.id]);
+      if (st.status === 'released' && !ls.every((l) => l.status === 'Paid')) fails.push(['released-means-settled', o.id]);
+      if (st.status === 'refunded' && !ls.every((l) => l.status === 'Cancelled')) fails.push(['refunded-means-cancelled', o.id]);
+      if (st.status === 'split') {
+        const m = ls.find((l) => l.label === 'main');
+        const h = ls.find((l) => l.label === 'holdback');
+        if (!m || !h || m.status !== 'Paid' || h.status !== 'Cancelled') fails.push(['split-adds-up', o.id]);
+      }
+    }
+  }
+  return rules.map(([id, text]) => {
+    const bad = fails.filter((f) => f[0] === id);
+    return { id, rule: text, ok: bad.length === 0, failing: bad.length };
+  });
+}
+
+module.exports = { Engine, publicView, roleFor, httpError, slug, STAGE_FINAL, checkInvariants };
