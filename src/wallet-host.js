@@ -333,6 +333,21 @@ class WalletHost {
     };
   }
 
+  // Route hints for a payee whose channel with the hub is private: "go through the hub, over this channel".
+  async routeHints(payeePubkey) {
+    if (!this.hub || !payeePubkey) return [];
+    const [info, ch] = await Promise.all([this.hub.nodeInfo(), this.hub.listChannels()]);
+    const hubKey = info.pubkey || info.node_id;
+    return (ch.channels || [])
+      .filter((c) => c.pubkey === payeePubkey && /READY/i.test((c.state && c.state.state_name) || '') && c.channel_outpoint)
+      .map((c) => ({
+        pubkey: hubKey,
+        channel_outpoint: String(c.channel_outpoint),
+        fee_rate: '0x' + BigInt(c.tlc_fee_proportional_millionths || 1000).toString(16),
+        tlc_expiry_delta: '0x' + BigInt(c.tlc_expiry_delta || 4 * 60 * 60 * 1000).toString(16),
+      }));
+  }
+
   // Public, read-only evidence for judges: no names, no keys, no secrets.
   async proof(ours = new Set()) {
     const out = { network: this.opts.network || 'testnet', mode: this.opts.mode, checkedAt: new Date().toISOString() };

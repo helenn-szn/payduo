@@ -1256,7 +1256,16 @@
       <details class="own-more"><summary>Pay any Fiber invoice</summary>
         <form class="form" id="ownInv"><label class="field"><span>Invoice</span><input class="input" name="inv" placeholder="fibt…" required /></label><button class="btn btn-ghost" type="submit">Pay</button></form></details>`;
     const pay = async (invoice) => {
-      const r = await own.fiber.sendPayment({ invoice });
+      // The seller's channel with the hub is private, so ask PayDuo for a route hint through the hub.
+      let hop_hints;
+      try {
+        const parsed = await own.fiber.parseInvoice({ invoice });
+        const attrs = (parsed.invoice && parsed.invoice.data && parsed.invoice.data.attrs) || [];
+        const pa = attrs.find((a) => a.PayeePublicKey || a.payee_public_key) || {};
+        const payee = pa.PayeePublicKey || pa.payee_public_key;
+        if (payee) hop_hints = (await api('GET', `/api/own/hints?pubkey=${payee}`)).hints;
+      } catch { /* pay without hints */ }
+      const r = await own.fiber.sendPayment({ invoice, ...(hop_hints && hop_hints.length ? { hop_hints } : {}) });
       for (let i = 0; i < 20; i++) {
         const p = await own.fiber.getPayment({ payment_hash: r.payment_hash });
         if (p.status === 'Success' || p.status === 'Inflight' && i > 6) return p;

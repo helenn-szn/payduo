@@ -407,6 +407,11 @@ function createApp(config) {
     if (!/^0x[0-9a-f]{40}$/i.test(args)) throw httpError(400, 'That is not a CKB key.');
     return { ckb: await host.chainCapacity(args) };
   }));
+  app.get('/api/own/hints', route(async (req) => {
+    const pk = String(req.query.pubkey || '');
+    if (!/^(0x)?[0-9a-f]{66}$/i.test(pk)) throw httpError(400, 'That is not a Fiber node ID.');
+    return { hints: await host.routeHints(pk) };
+  }));
   app.post('/api/own/link', route(async (req) => {
     const w = needWallet(req);
     const pubkey = String((req.body || {}).pubkey || '');
