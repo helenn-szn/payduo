@@ -416,8 +416,13 @@ function createApp(config) {
     return { ok: true };
   }));
 
+  const ourPubkeys = new Map(); // wallet id -> node pubkey, to tell PayDuo's own channels from outside ones
   app.get('/api/proof', route(async () => {
-    const p = await host.proof();
+    await Promise.all(registry.list().filter((w) => !ourPubkeys.has(w.id)).map(async (w) => {
+      try { const i = await Promise.race([w.client.nodeInfo(), new Promise((_, r) => setTimeout(r, 1500))]); ourPubkeys.set(w.id, i.pubkey || i.node_id); } catch { /* not ready */ }
+    }));
+    if (wallets.bank && wallets.bank.client) { try { const i = await wallets.bank.client.nodeInfo(); ourPubkeys.set('hub', i.pubkey || i.node_id); } catch { /* */ } }
+    const p = await host.proof(new Set([...ourPubkeys.values()].filter(Boolean)));
     const orders = Object.values(store.data.orders || {});
     const locks = [];
     for (const o of orders) {
@@ -430,6 +435,7 @@ function createApp(config) {
           createdAt: l.createdAt || null, receivedAt: l.receivedAt || st.lockedAt || null,
           settledAt: l.settledAt || null, cancelledAt: l.cancelledAt || null,
           settleMs: l.settleMs ?? null, cancelMs: l.cancelMs ?? null,
+          channels: l.channels || null,
           at: l.settledAt || l.cancelledAt || l.receivedAt || st.lockedAt || st.requestedAt,
         });
       }

@@ -332,7 +332,7 @@ class WalletHost {
   }
 
   // Public, read-only evidence for judges: no names, no keys, no secrets.
-  async proof() {
+  async proof(ours = new Set()) {
     const out = { network: this.opts.network || 'testnet', mode: this.opts.mode, checkedAt: new Date().toISOString() };
     if (!this.hub) return out;
     try {
@@ -341,9 +341,16 @@ class WalletHost {
       const ch = await this.hub.listChannels();
       out.hub.channels = (ch.channels || []).map((c) => ({
         state: c.state && c.state.state_name,
+        peer: c.pubkey ? String(c.pubkey).slice(0, 12) : null,
+        external: Boolean(c.pubkey && ours.size && !ours.has(c.pubkey)),
+        public: Boolean(c.is_public),
         capacityCkb: Math.round(hexToCkb(c.local_balance) + hexToCkb(c.remote_balance || '0x0')),
         fundingTx: c.channel_outpoint ? String(c.channel_outpoint).slice(0, 66) : null,
       }));
+      try {
+        const g = await this.hub.call('graph_nodes', { limit: '0xc8' });
+        out.hub.graphNodes = (g.nodes || []).length;
+      } catch { /* not supported */ }
     } catch (err) {
       out.hubError = 'The PayDuo hub node is not answering right now.';
     }

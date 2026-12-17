@@ -968,6 +968,19 @@
       if (l.cancelledAt) steps.push(`<span><code>cancel_invoice</code>${l.cancelMs != null ? ` in ${l.cancelMs} ms` : ''}</span>`);
       return `<div class="tl">${steps.join('<i>›</i>')}</div>`;
     };
+    // The buyer's and seller's Fiber channels at three moments, read from their nodes by list_channels.
+    const chanTable = (l) => {
+      const c = l.channels;
+      if (!c || !c.beforePay) return '';
+      const n = (x) => (x == null ? '\u2014' : Number(x).toLocaleString(undefined, { maximumFractionDigits: 2 }));
+      const delta = (a, b) => { if (a == null || b == null) return ''; const d = Math.round((b - a) * 100) / 100; return d ? ` <em class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${n(d)}</em>` : ''; };
+      const cols = [['Before paying', c.beforePay], ['While locked', c.held], [l.status === 'Cancelled' ? 'After refund' : 'After release', c.after]];
+      const row = (who, k, lbl) => `<tr><th>${who} \u00b7 ${lbl}</th>${cols.map(([, v], i) => { const cur = v && v[who.toLowerCase()] ? v[who.toLowerCase()][k] : null; const prev = i ? (cols[i - 1][1] && cols[i - 1][1][who.toLowerCase()] ? cols[i - 1][1][who.toLowerCase()][k] : null) : null; return `<td class="num">${n(cur)}${i ? delta(prev, cur) : ''}</td>`; }).join('')}</tr>`;
+      return `<div class="chan-wrap"><table class="chan"><thead><tr><th>Channel balance (CKB)</th>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+        ${c.beforePay.buyer ? row('Buyer', 'spendableCkb', 'spendable') + row('Buyer', 'offeredHeldCkb', 'sent, in flight') : '<tr><th colspan="4" class="muted">Buyer paid from their own Fiber node: PayDuo can\u2019t read its channels</th></tr>'}
+        ${row('Seller', 'receivedHeldCkb', 'arrived, held')}${row('Seller', 'spendableCkb', 'spendable')}
+      </tbody></table><p class="muted small">Read from each node with <code>list_channels</code>. Other deals on the same channels can move these numbers too; the changes show this payment.</p></div>`;
+    };
     const label = (l) => (l.status === 'Paid' ? (l.kind === 'deposit' ? 'Deposit paid' : 'Released') : l.status === 'Cancelled' ? 'Refunded' : 'Locked now');
     view.innerHTML = `<div class="land proof-page">
       <header class="land-top"><a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 2 })}</span><span class="brand-word">PAYDUO</span></a><div class="land-auth"><a href="/" data-link class="btn btn-ghost btn-sm">Back to PayDuo</a></div></header>
@@ -1002,7 +1015,7 @@
         return `<section class="land-sec chainview"><h2>Deal ${esc(mine.slice(0, 6))}, end to end</h2>
           <ol class="e2e">
             <li class="${d.agreement ? 'ok' : ''}"><b>Agreement</b><span>${d.agreement ? `Fingerprint ${short(d.agreement)} ${d.agreementIntact ? '\u2713 terms unchanged' : '\u2715 terms changed'}` : 'Made before agreements were fingerprinted'}</span><span class="muted small">${d.sellerAgreed ? 'Seller agreed' : ''}${d.buyerAgreed ? ' \u00b7 buyer agreed' : ''}</span></li>
-            ${ls.map((l) => `<li class="ok"><b>${l.kind === 'deposit' ? 'Deposit' : 'Hold invoice'}</b><span>${short(l.paymentHash)} \u00b7 ${esc(l.amountCkb)} CKB</span><span class="muted small">${label(l)}${l.preimage ? ` \u00b7 <button class="link-btn small" data-chk="${esc(l.paymentHash)}" data-pre="${esc(l.preimage)}">check the secret</button>` : ''}</span></li>`).join('')}
+            ${ls.map((l) => `<li class="ok"><b>${l.kind === 'deposit' ? 'Deposit' : 'Hold invoice'}</b><span>${short(l.paymentHash)} \u00b7 ${esc(l.amountCkb)} CKB</span><span class="muted small">${label(l)}${l.preimage ? ` \u00b7 <button class="link-btn small" data-chk="${esc(l.paymentHash)}" data-pre="${esc(l.preimage)}">check the secret</button>` : ''}</span>${chanTable(l)}</li>`).join('')}
             ${(d.decisions || []).map((x) => `<li><b>Decision</b><span>${esc(x.reviewer || 'Reviewer')} \u2192 ${esc(x.outcome)}</span></li>`).join('')}
             <li class="${d.recordOk ? 'ok' : 'bad'}"><b>Deal record</b><span>${d.recordEntries} entries ${d.recordOk ? '\u2713 every seal checks out' : '\u2715 broken'}</span><span class="muted small">Latest seal ${d.recordSeal ? short(d.recordSeal) : '\u2014'}</span></li>
           </ol></section>`;
@@ -1017,8 +1030,9 @@
       ${p.hub ? `<section class="land-sec"><h2>The hub node</h2>
         <p>The hub routes payments between wallets. PayDuo runs it, so today every route passes through one operator we control (see below).</p>
         <table class="ptable"><tr><th>Fiber version</th><td>fnn ${esc(p.hub.version || '?')}</td></tr><tr><th>Node ID</th><td class="num wrap">${esc(p.hub.nodeId || '?')}</td></tr><tr><th>Connected peers</th><td>${esc(p.hub.peers)}</td></tr></table>
-        <div class="ptable-wrap"><table class="ptable"><thead><tr><th>State</th><th>Size</th><th>Funding transaction</th></tr></thead><tbody>
-        ${chans.map((c) => `<tr><td>${/ready/i.test(c.state || '') ? 'Open' : esc((c.state || '').replace(/_/g, ' ').toLowerCase())}</td><td class="num">${Number(c.capacityCkb).toLocaleString()} CKB</td><td>${c.fundingTx ? tx(c.fundingTx) : '—'}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No channels yet</td></tr>'}
+        ${p.hub.graphNodes ? `<p>The hub sees <b>${p.hub.graphNodes}</b> nodes in the public Fiber testnet graph. ${chans.some((c) => c.external) ? `It has <b>${chans.filter((c) => c.external).length}</b> channel${chans.filter((c) => c.external).length === 1 ? '' : 's'} with nodes PayDuo doesn\u2019t run, so PayDuo wallets can pay invoices from outside PayDuo, routed through them.` : 'It has no channel with an outside node yet.'}</p>` : ''}
+        <div class="ptable-wrap"><table class="ptable"><thead><tr><th>State</th><th>With</th><th>Size</th><th>Funding transaction</th></tr></thead><tbody>
+        ${chans.map((c) => `<tr><td>${/ready/i.test(c.state || '') ? 'Open' : esc((c.state || '').replace(/_/g, ' ').toLowerCase())}</td><td>${c.external ? `<b class="real">Outside node</b> <span class="num muted">${esc(c.peer || '')}\u2026</span>${c.public ? ' \u00b7 public' : ''}` : `<span class="muted">PayDuo wallet</span>`}</td><td class="num">${Number(c.capacityCkb).toLocaleString()} CKB</td><td>${c.fundingTx ? tx(c.fundingTx) : '—'}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No channels yet</td></tr>'}
         </tbody></table></div></section>` : ''}
 
       <section class="land-sec"><h2>What is real, and what isn't</h2>

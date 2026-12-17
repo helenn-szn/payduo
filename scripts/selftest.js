@@ -627,6 +627,7 @@ async function main() {
         cancelInvoice: async () => { if (!settleOk) throw new Error('timeout'); },
         getInvoice: async () => ({ status: statusAfter }),
       }),
+      snapBoth: async () => null,
       log() {},
     });
     // The call reached the node but the reply was lost: the node says Paid, so the lock is Paid.
@@ -685,6 +686,23 @@ async function main() {
     const v = verifyChain(h);
     assert.strictEqual(v.ok, false);
     assert.strictEqual(v.brokenAt, 1);
+  });
+
+  await test('Channel evidence: the buyer\u2019s money is in flight while locked, then lands with the seller', async () => {
+    const c = await dressLocked();
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/ship`, { key: c.sellerKey, body: { proof: 'GIG 9' } });
+    await ok('POST', `/api/orders/${c.order.id}/stages/0/approve`, { key: c.buyerKey });
+    const proof = await ok('GET', '/api/proof', {});
+    const l = proof.recent.find((x) => x.deal === c.order.id.slice(0, 6) && x.kind === 'hold');
+    const ch = l.channels;
+    assert.ok(ch && ch.beforePay && ch.held && ch.after);
+    // Other tests' locks are still in flight on the same mock nodes, so compare changes, not totals.
+    assert.strictEqual(ch.held.buyer.offeredHeldCkb - ch.beforePay.buyer.offeredHeldCkb, 200);
+    assert.strictEqual(ch.beforePay.buyer.spendableCkb - ch.held.buyer.spendableCkb, 200);
+    assert.strictEqual(ch.held.seller.receivedHeldCkb - ch.beforePay.seller.receivedHeldCkb, 200);
+    assert.strictEqual(ch.held.seller.spendableCkb, ch.beforePay.seller.spendableCkb);
+    assert.strictEqual(ch.after.seller.spendableCkb - ch.held.seller.spendableCkb, 200);
+    assert.strictEqual(ch.held.seller.receivedHeldCkb - ch.after.seller.receivedHeldCkb, 200);
   });
 
   A.server.close();

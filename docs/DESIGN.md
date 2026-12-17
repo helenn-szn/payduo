@@ -65,7 +65,14 @@ Other guarantees enforced in code and tests: only the buyer can release (wallet 
 
 ## 5. Why a hub, and why fnn 0.9.0
 
-**Hub.** Every wallet opens one channel to the PayDuo hub, and payments route wallet → hub → wallet. This gives every new user inbound and outbound liquidity at sign-up without them finding peers, and makes routes one hop long, so locks settle in about a second. The cost is that one operator (us) sits on every route. Fiber itself supports multi-hop routing; opening the hub to public channels is on the roadmap.
+**Hub.** Every wallet opens one channel to the PayDuo hub, and payments route wallet → hub → wallet. This gives every new user inbound and outbound liquidity at sign-up without them finding peers, and makes routes one hop long, so locks settle in about a second. The cost is that one operator (us) sits on every route between PayDuo wallets.
+
+To reach beyond PayDuo, `scripts/join-public-network.js` connects the hub to the public Fiber testnet nodes run by the Fiber team (the bootnodes in fnn's own testnet config) and opens a **public channel** with one of them. After that:
+
+- a PayDuo wallet can pay any Fiber invoice, routed wallet → hub → outside node → …;
+- outside wallets can route to PayDuo.
+
+`/proof` marks each hub channel as "PayDuo wallet" or "Outside node", and shows how many nodes the hub sees in the public graph.
 
 **Versions.** The server nodes run fnn 0.9.0, which was current when the build started. The browser wallet uses fiber-js 0.10.1. In 0.10.1 a channel uses the newer format only when both peers support it and otherwise falls back to the older one (`ChannelOpenRecord`/`OpenChannel`). The P2P protocol ids are the same in both versions. Moving the server nodes to 0.10.1 needs a store migration and fresh channels, so it's planned after judging rather than done a day before the deadline.
 
@@ -98,7 +105,7 @@ The browser node pays a seller's hold invoice like any other Fiber node. The eng
 
 ## 7. What the tests cover
 
-`npm run selftest` runs 43 checks against mock Fiber nodes that follow the hold-invoice rules (`scripts/mock-fiber.js`). They cover:
+`npm run selftest` runs 44 checks against mock Fiber nodes that follow the hold-invoice rules (`scripts/mock-fiber.js`). They cover:
 
 - **Money flow:** the deposit is final; the balance leaves the buyer but doesn't reach the seller until release; full escrow; milestones paid stage by stage.
 - **Timers:** auto-release after proven delivery; auto-refund when the seller never ships; acting before a lock expires; unpaid requests and deposits expiring.
@@ -168,4 +175,6 @@ The engine never judges quality.
 
 **Public proof.** `/proof?deal=<id>` shows one deal end to end: the agreement fingerprint (re-checked against the stored terms), who agreed, each invoice's payment hash with a check of the revealed secret, any reviewer decisions, and whether every seal in the deal record checks out.
 
-**Not yet covered:** channel balances before and after each payment, and routes through nodes run by anyone other than PayDuo.
+**Channel evidence.** For every hold invoice, the engine reads the buyer's and seller's channels with `list_channels` at three moments: before paying, while locked, and after release or refund. `/proof?deal=<id>` shows them as a table. While locked, the amount has left the buyer's spendable balance and sits as *offered* (in flight). On the seller's side it shows as *received* but not spendable. Release moves it into the seller's spendable balance; a refund returns it to the buyer. Other deals on the same channels can move these numbers too, so the table shows the changes. A self-test checks the exact changes.
+
+**Not yet covered:** a deal paid end to end by an outside wallet through the public graph (the channel exists once the script runs, but routing into a seller's private channel needs route hints we haven't added), and independent reviewers.

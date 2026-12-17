@@ -147,6 +147,26 @@ class Engine {
     return this.wallets.client(id);
   }
 
+  // A wallet's channels at one moment: spendable, offered (paid out but held in flight) and received
+  // (arrived but held). Used only as evidence; a failure here never blocks money.
+  async channelSnap(walletId) {
+    if (!walletId) return null;
+    try {
+      const r = await this.wallets.client(walletId).listChannels();
+      const toCkb = (h) => Number(BigInt(h || '0x0')) / 1e8;
+      const ready = (r.channels || []).filter((c) => /READY/i.test((c.state && c.state.state_name) || ''));
+      const sum = (k) => Math.round(ready.reduce((n, c) => n + toCkb(c[k]), 0) * 1e8) / 1e8;
+      return { at: now(), spendableCkb: sum('local_balance'), offeredHeldCkb: sum('offered_tlc_balance'), receivedHeldCkb: sum('received_tlc_balance'), channels: ready.length };
+    } catch {
+      return null;
+    }
+  }
+
+  async snapBoth(order) {
+    const [buyer, seller] = await Promise.all([this.channelSnap(order.buyerWalletId), this.channelSnap(order.sellerWalletId)]);
+    return { buyer, seller };
+  }
+
   stage(order, i) {
     const s = order.stages[Number(i)];
     if (!s) throw httpError(404, 'Stage not found');
@@ -459,6 +479,8 @@ class Engine {
       if (st.status !== 'awaiting_payment') throw httpError(409, 'This stage is not waiting to be paid.');
       this.agreeTo(order, 'buyer', agreementHash);
       const wallet = this.payer(order, walletId);
+      const before = await this.snapBoth(order);
+      for (const lock of st.locks) lock.channels = { beforePay: before };
       for (const lock of st.locks) {
         if (lock.status === 'Open') await wallet.sendPayment(lock.invoiceAddress);
       }
@@ -486,6 +508,8 @@ class Engine {
         const window = order.kind === 'goods' ? t.shipDeadlineSeconds : t.workDeadlineSeconds;
         st.deliverBy = Math.min(now() + window * 1000, st.actBy);
         this.agreeTo(order, 'buyer', null);
+        const held = await this.snapBoth(order);
+        for (const lock of st.locks) lock.channels = { ...(lock.channels || {}), held };
         this.log(
           order,
           'stage_locked',
@@ -665,6 +689,7 @@ class Engine {
     lock.status = 'Paid';
     lock.settledAt = now();
     lock.settleMs = Date.now() - t0;
+    lock.channels = { ...(lock.channels || {}), after: await this.snapBoth(order) };
   }
 
   async cancelLock(order, lock) {
@@ -679,6 +704,7 @@ class Engine {
     lock.status = 'Cancelled';
     lock.cancelledAt = now();
     lock.cancelMs = Date.now() - t0;
+    lock.channels = { ...(lock.channels || {}), after: await this.snapBoth(order) };
   }
 
   async release(order, st, why) {

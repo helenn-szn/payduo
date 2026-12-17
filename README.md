@@ -128,6 +128,8 @@ Code map: `src/fiber.js` (JSON-RPC client), `src/engine.js` (deal state machine,
 | Sign-up → node → starter CKB → channel | **Real**, takes 2–5 minutes on testnet |
 | "Keep my own keys" wallet | **Real** Fiber node in the user's browser (fiber-js 0.10.1, WASM), keys never leave the device |
 | Wallet sends, receives, account numbers, QR, payment links | **Real** Fiber payments |
+| Channel balances before, during and after each lock | **Real**, read from each node with `list_channels` (shown on /proof) |
+| Hub's public channel with a Fiber-team testnet node | **Real** once `scripts/join-public-network.js` has run (shown on /proof as "Outside node") |
 | Exchange rates | **Real**, live from open.er-api.com, refreshed every 12 h |
 | Bank transfer in / out, card top-up | **Simulated**: no bank partner yet; the hub pays/receives test CKB at the live rate |
 | Money | **Testnet CKB**, no value |
@@ -179,4 +181,4 @@ AI tools (Claude) were used for coding help, design and documentation, as the ha
 
 ## Run it yourself
 
-See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 43 checks, including the live money rules and safe retries (summary in [docs/DESIGN.md §7](docs/DESIGN.md)).
+See [docs/RUN-LOCALLY.md](docs/RUN-LOCALLY.md) (pretend nodes in 5 minutes, or real testnet nodes), [DEPLOY.md](DEPLOY.md) (Azure + Vercel) and [API.md](API.md). `npm run selftest` runs 44 checks, including the live money rules and safe retries (summary in [docs/DESIGN.md §7](docs/DESIGN.md)).

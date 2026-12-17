@@ -1203,3 +1203,12 @@ body.landing-on #view { max-width: 1180px; padding: 0 24px 40px; }
 .e2e li.bad::before { background: #ff6b6b; }
 .e2e li > .muted { grid-column: 2; }
 @media (max-width: 560px) { .e2e li { grid-template-columns: 1fr; } .e2e li > .muted { grid-column: 1; } }
+.chan-wrap { grid-column: 2; margin-top: 10px; overflow-x: auto; }
+.chan { border-collapse: collapse; font-size: 13px; min-width: 460px; }
+.chan th, .chan td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.chan th:first-child { text-align: left; color: var(--muted); font-weight: 500; }
+.chan thead th { color: var(--muted); font-weight: 500; }
+.chan em { font-style: normal; font-size: 12px; margin-left: 4px; }
+.chan em.up { color: var(--volt); } .chan em.down { color: #ffcf5a; }
+.chan-wrap p { margin: 6px 0 0; }
+@media (max-width: 560px) { .chan-wrap { grid-column: 1; } }
