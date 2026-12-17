@@ -870,3 +870,11 @@ a.switch-row { text-decoration: none; color: inherit; }
   .stat-tile { padding: 12px; }
   .stat-tile b { font-size: 19px; }
 }
+/* Phones: keep the wallet home short (balance, actions, what needs you, latest 4 transactions) */
+@media (max-width: 700px) {
+  .hide-sm { display: none !important; }
+  .bal-card { min-height: 0; }
+  .bal-card .balance-amount { margin-top: 14px; }
+  .bal-strip > div:nth-child(3) { display: none; }
+  .bal-strip { grid-template-columns: 1fr 1fr; }
+}

@@ -721,12 +721,13 @@
 
     // Transactions, grouped by day
     let lastDay = '';
-    const txRows = act.slice(0, 8).map((e) => {
+    const txRows = act.slice(0, 8).map((e, i) => {
       const day = e.at ? dayLabel(e.at) : '';
       const head = day !== lastDay ? `<li class="day-head">${day}</li>` : '';
       lastDay = day;
       const time = e.at ? new Date(e.at).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' }) : '';
-      return head + activityRow(e).replace('<span class="row-sub">', `<span class="row-sub">${time}${time ? ' \u00b7 ' : ''}`);
+      const row = activityRow(e).replace('<span class="row-sub">', `<span class="row-sub">${time}${time ? ' \u00b7 ' : ''}`);
+      return head.replace('class="day-head"', `class="day-head${i >= 4 ? ' hide-sm' : ''}"`) + (i >= 4 ? row.replace('<li class="row">', '<li class="row hide-sm">') : row);
     }).join('');
 
     return `<div class="wide dash">${topbar()}
@@ -739,13 +740,13 @@
             <a class="action" href="/receive" data-link><span class="action-dot">${icons.receive}</span>Receive</a>
             <a class="action" href="/withdraw" data-link><span class="action-dot">${icons.out}</span>Withdraw</a>
           </div>
-          <div class="stat-row">
+          <div class="stat-row hide-sm">
             ${stat('Money in', (sum('in') ? '+' : '') + fmt(sum('in')), 'CKB \u00b7 last 30 days', 'in')}
             ${stat('Money out', (sum('out') ? '\u2212' : '') + fmt(sum('out')), 'CKB \u00b7 last 30 days')}
             ${stat('Safe deals', open.length, `${doneDeals} completed`)}
           </div>
           ${needs.length ? `<section class="panel needs"><div class="section-head"><h2 class="section-title">Needs you</h2><a href="/deals" data-link>All deals</a></div><ul class="list">${needs.slice(0, 3).map(dealRow).join('')}</ul></section>` : ''}
-          <section class="panel fiber-panel">
+          <section class="panel fiber-panel hide-sm">
             <div class="fp-ico">${UI.icons.activity}</div>
             <div><b>Connected to the Fiber Network</b><p class="muted small">${b.openChannels || 0} payment channel${b.openChannels === 1 ? '' : 's'} open \u00b7 you can receive up to <span class="num">${fmt(b.canReceiveCkb || 0)}</span> CKB instantly</p></div>
           </section>
@@ -754,7 +755,7 @@
           <section class="panel"><div class="section-head"><h2 class="section-title">Transactions</h2>${act.length ? '<a href="/activity" data-link>See all</a>' : ''}</div>
             ${act.length ? `<ul class="list tx-list">${txRows}</ul>` : `<div class="empty-art flat">${UI.art.coins({ size: 6 })}<p><b>No money moves yet</b></p><p class="muted">Add money or start a safe deal to see it here.</p><a href="/add" data-link class="btn btn-ghost">Add money</a></div>`}
           </section>
-          <section class="panel"><div class="section-head"><h2 class="section-title">Open deals</h2><a href="/new" data-link>+ New deal</a></div>
+          <section class="panel hide-sm"><div class="section-head"><h2 class="section-title">Open deals</h2><a href="/new" data-link>+ New deal</a></div>
             ${open.length ? `<ul class="list">${open.slice(0, 4).map(dealRow).join('')}</ul>` : `<p class="muted small" style="padding:6px 0 4px">No open deals. Selling something? <a href="/new" data-link class="link-btn">Start a safe deal</a> and the buyer's money is held until they get it.</p>`}
           </section>
         </div>
