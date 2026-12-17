@@ -817,6 +817,33 @@
   const UTM = 'utm_source=payduo&utm_medium=referral';
   const photo = (k, w = 900) => `<img src="https://images.unsplash.com/${PHOTOS[k].id}?auto=format&fit=crop&w=${w}&q=72" alt="${esc(PHOTOS[k].alt)}" loading="${k === 'seller' || k === 'buyer' ? 'eager' : 'lazy'}" decoding="async" />`;
 
+  // Shared site footer (landing page and proof page).
+  function siteFooter() {
+    const yr = new Date().getFullYear();
+    return `<footer class="site-foot">
+      <div class="sf-top">
+        <div class="sf-brand">
+          <a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 2 })}</span><span class="brand-word">PAYDUO</span></a>
+          <p>Safe deals between strangers. Agree the terms, lock the money on Fiber, release it when the deal is done.</p>
+          <p class="sf-net"><span class="dot"></span> Running on the CKB testnet</p>
+        </div>
+        <nav class="sf-col" aria-label="Product"><h4>Product</h4>
+          <a href="/signup" data-link>Open a wallet</a><a href="/login" data-link>Log in</a><a href="/new" data-link>Start a safe deal</a><a href="/own">Keep my own keys</a></nav>
+        <nav class="sf-col" aria-label="Trust"><h4>Check our work</h4>
+          <a href="/proof" data-link>Live proof</a><a href="/#keys">Who holds the key</a><a href="/#how">How a deal works</a><a href="/u/tolucouture" data-link>A seller\u2019s record</a></nav>
+        <nav class="sf-col" aria-label="Built on"><h4>Built on</h4>
+          <a href="https://github.com/nervosnetwork/fiber" target="_blank" rel="noopener">Fiber Network</a><a href="https://www.nervos.org" target="_blank" rel="noopener">Nervos CKB</a><a href="https://pudge.explorer.nervos.org" target="_blank" rel="noopener">CKB testnet explorer</a></nav>
+      </div>
+      <div class="sf-note">
+        <p><b>Testnet only.</b> Wallets, locks, releases and refunds are real Fiber payments, but the CKB here has no value. Bank transfer and card top-ups are simulated until we have a bank partner. PayDuo is not trustless: <a href="/proof" data-link>here\u2019s exactly what you trust us for</a>.</p>
+      </div>
+      <div class="sf-bottom">
+        <span>\u00a9 ${yr} PayDuo \u00b7 Built for the Fiber Network \u201cShow Me the Use Case\u201d hackathon</span>
+        <span class="credits">Photos: <a href="https://unsplash.com/?${UTM}" target="_blank" rel="noopener">Unsplash</a> \u00b7 ${Object.values(PHOTOS).map((p) => `<a href="https://unsplash.com/@${p.user}?${UTM}" target="_blank" rel="noopener">${esc(p.by)}</a>`).join(', ')}</span>
+      </div>
+    </footer>`;
+  }
+
   async function viewLanding() {
     const view = $('#view');
     document.body.classList.add('landing-on');
@@ -826,102 +853,108 @@
     const seller = demo('seller');
     const buyer = demo('buyer');
 
-    view.innerHTML = `<div class="land">
+    view.innerHTML = `<div class="land l2">
       <header class="land-top">
-        <a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 3, label: '' })}</span><span class="brand-word">PAYDUO</span></a>
-        <nav class="land-nav"><a href="#how">How it works</a><a href="#ways">Ways to pay</a><a href="#fiber">Why Fiber</a></nav>
+        <a href="/" data-link class="brand" aria-label="PayDuo home"><span class="brand-mark">${UI.art.shield({ size: 3 })}</span><span class="brand-word">PAYDUO</span></a>
+        <nav class="land-nav"><a href="#how">How it works</a><a href="#keys">Who holds the key</a><a href="/proof" data-link>Proof</a>${seller || buyer ? '<a href="#try">Try it</a>' : ''}</nav>
         <div class="land-auth"><a href="/login" data-link class="btn btn-ghost btn-sm">Log in</a><a href="/signup" data-link class="btn btn-volt btn-sm">Create account</a></div>
       </header>
 
       <section class="hero">
         <div class="hero-copy">
           <h1 class="hero-h"><span class="hl">Protect the buyer.</span><span class="hl">Protect the seller.</span></h1>
-          <p class="hero-p">PayDuo holds the money in the middle until the deal is done. The buyer knows the seller can't vanish with it. The seller knows it's really there before they ship.</p>
+          <p class="hero-p">Agree the terms, lock the money on Fiber, and release it when the deal is done. Anyone can check that it happened exactly that way.</p>
           <div class="hero-cta">
             <a href="/signup" data-link class="btn btn-volt">Open a free wallet</a>
-            ${seller || buyer ? '<a href="#try" class="btn btn-ghost">Try the demo</a>' : '<a href="/login" data-link class="btn btn-ghost">Log in</a>'}
+            ${seller || buyer ? '<a href="#try" class="btn btn-ghost">Try a demo deal</a>' : '<a href="/proof" data-link class="btn btn-ghost">See the live proof</a>'}
           </div>
-          <p class="hero-note">Runs on the Fiber Network on CKB. Testnet money only for now.</p>
         </div>
-
-        <div class="hero-stage" aria-label="Money moves from the buyer, is locked by PayDuo, then goes to the seller">
-          <figure class="pcard pcard-buyer">${photo('buyer', 700)}<figcaption><b>Ada</b><span>Buyer · London</span></figcaption></figure>
-          <figure class="pcard pcard-seller">${photo('seller', 700)}<figcaption><b>Tolu</b><span>Seller · Lagos</span></figcaption></figure>
+        <div class="hero-stage" aria-label="Money moves from the buyer, is locked, then goes to the seller">
+          <figure class="pcard pcard-buyer">${photo('buyer', 700)}<figcaption><b>Ada</b><span>Buyer \u00b7 London</span></figcaption></figure>
+          <figure class="pcard pcard-seller">${photo('seller', 700)}<figcaption><b>Tolu</b><span>Seller \u00b7 Lagos</span></figcaption></figure>
           <div class="flow" aria-hidden="true">
             <div class="flow-track"><span class="coin"></span></div>
-            <div class="flow-lock">${UI.art.lockBig({ size: 3, label: '' })}</div>
+            <div class="flow-lock">${UI.art.lockBig({ size: 3 })}</div>
             <div class="flow-steps"><span class="fs fs1">Ada pays</span><span class="fs fs2">Money locked</span><span class="fs fs3">Tolu ships</span><span class="fs fs4">Released</span></div>
           </div>
         </div>
       </section>
 
+      <a class="livebar" href="/proof" data-link aria-live="polite"><span class="dot"></span><span id="liveText">Checking the PayDuo Fiber hub\u2026</span><span class="lb-go">See the proof</span></a>
+
       <section class="land-sec problem">
         <h2>Someone always takes the risk</h2>
         <div class="two">
-          <article class="story">
-            <div class="story-img">${photo('phone')}</div>
-            <h3>The buyer pays first</h3>
-            <p>"I sent the money for the bag. The Instagram page blocked me the next day." Pay-first is how most online deals in Nigeria work, and it's how most of the scams work too.</p>
-          </article>
-          <article class="story">
-            <div class="story-img">${photo('parcel')}</div>
-            <h3>The seller ships first</h3>
-            <p>A visitor buys fabric in Lagos, flies home, then asks their bank to reverse the card payment. The seller loses the goods and the money, with no one to call.</p>
-          </article>
+          <article class="story"><div class="story-img">${photo('phone')}</div><h3>The buyer pays first</h3>
+            <p>\u201cI sent the money for the bag. The Instagram page blocked me the next day.\u201d Pay-first is how most online deals in Nigeria work, and it\u2019s how most of the scams work too.</p></article>
+          <article class="story"><div class="story-img">${photo('parcel')}</div><h3>The seller ships first</h3>
+            <p>A visitor buys fabric in Lagos, flies home, then asks their bank to reverse the card payment. The seller loses the goods and the money, with no one to call.</p></article>
         </div>
       </section>
 
       <section class="land-sec" id="how">
         <h2>How a PayDuo deal works</h2>
-        <ol class="how">
-          <li><span class="how-n">1</span><div><h3>The buyer pays into the deal</h3><p>Send the seller's payment link or account number. The money leaves the buyer's wallet but doesn't reach the seller yet.</p></div></li>
-          <li><span class="how-n">2</span><div><h3>PayDuo locks it on Fiber</h3><p>The money is held in a Fiber hold invoice. Both sides can see it's there. Neither can take it alone.</p></div></li>
-          <li><span class="how-n">3</span><div><h3>The seller delivers, the buyer releases</h3><p>When the item arrives, the buyer taps Release and the seller is paid in seconds. If something goes wrong, either side can report a problem and a reviewer decides.</p></div></li>
+        <ol class="steps4">
+          <li><span class="s4-n">1</span><h3>Agree</h3><p>The seller sets the item, price and rules. The buyer ticks \u201cI agree\u201d against a fingerprint of those exact terms.</p></li>
+          <li><span class="s4-n">2</span><h3>Lock</h3><p>The buyer pays into a Fiber hold invoice. The money leaves them, the seller can see it\u2019s real, and nobody can take it yet.</p></li>
+          <li><span class="s4-n">3</span><h3>Deliver</h3><p>The seller ships or hands over the work, with tracking or files. Every step is sealed into the deal record.</p></li>
+          <li><span class="s4-n">4</span><h3>Release or refund</h3><p>The buyer releases and the seller is paid in about a second. Missed deadline or a fair dispute? It goes back to the buyer.</p></li>
         </ol>
+      </section>
+
+      <section class="land-sec keys" id="keys">
+        <div class="keys-copy">
+          <h2>Who holds the key</h2>
+          <p>Locked money is released by a secret. When you pay in the app, <b>your phone makes that secret</b> and splits it into three shares. Any two can open the lock; one alone can\u2019t.</p>
+          <ul class="keys-list">
+            <li><b>PayDuo alone</b> can only refund you, never pay the seller.</li>
+            <li><b>The seller alone</b> can\u2019t take the money.</li>
+            <li><b>You</b> release with one tap when the item arrives.</li>
+            <li><b>The seller + PayDuo</b> can release only after proven delivery and a quiet check window, or a reviewer\u2019s decision.</li>
+          </ul>
+        </div>
+        <div class="keys-art" aria-hidden="true">
+          <div class="kshare k1"><span>Share 1</span><b>Buyer\u2019s phone</b></div>
+          <div class="kshare k2"><span>Share 2</span><b>PayDuo</b></div>
+          <div class="kshare k3"><span>Share 3</span><b>Seller\u2019s phone</b><em>encrypted on the buyer\u2019s phone</em></div>
+          <div class="klock">${UI.art.lockBig({ size: 4 })}<span>any 2 of 3</span></div>
+        </div>
       </section>
 
       <section class="land-sec" id="ways">
         <h2>Three ways to pay</h2>
         <div class="ways">
-          <article class="way"><div class="way-bar"><i class="free" style="--w:30%"></i><i class="lock" style="--w:70%"></i></div><h3>Deposit, then the rest</h3><p>Pay a part now so the seller starts. The rest stays locked until delivery.</p><span class="muted small">For custom orders: tailoring, furniture, cakes.</span></article>
-          <article class="way"><div class="way-bar"><i class="lock" style="--w:100%"></i></div><h3>Lock it all</h3><p>The full price is held until the buyer confirms the item arrived as described.</p><span class="muted small">For online shopping and deliveries.</span></article>
-          <article class="way"><div class="way-bar"><i class="free" style="--w:33%"></i><i class="lock" style="--w:33%"></i><i class="lock dim" style="--w:34%"></i></div><h3>Pay in stages</h3><p>Split a big job into milestones. Each part is released when that part is done.</p><span class="muted small">For freelance work and building jobs.</span></article>
+          <article class="way"><div class="way-bar"><i class="free" style="--w:30%"></i><i class="lock" style="--w:70%"></i></div><h3>Deposit, then the rest</h3><p>Pay a part now so the seller can start. The rest stays locked until delivery.</p><span class="muted small">Tailoring, furniture, cakes</span></article>
+          <article class="way"><div class="way-bar"><i class="lock" style="--w:100%"></i></div><h3>Lock it all</h3><p>The full price is held until you confirm the item arrived as described.</p><span class="muted small">Online orders and deliveries</span></article>
+          <article class="way"><div class="way-bar"><i class="free" style="--w:20%"></i><i class="lock" style="--w:30%"></i><i class="lock dim" style="--w:50%"></i></div><h3>Pay in stages</h3><p>Draft, approval, final: each part is locked and released on its own.</p><span class="muted small">Freelance and building work</span></article>
         </div>
-        <p class="ways-foot">Pay from your PayDuo wallet, by account number, by QR code, or by bank transfer. Prices show in your own currency: naira, dollars, pounds, cedis and more.</p>
+        <p class="ways-foot">Pay from your wallet, by account number, QR code or bank transfer. Prices show in your currency: naira, dollars, pounds, cedis and more.</p>
       </section>
 
-      <section class="land-sec fiber" id="fiber">
-        <div class="fiber-copy">
-          <h2>Why Fiber</h2>
-          <p>Fiber is a payment network that runs on top of the CKB blockchain, a bit like how a fast lane runs beside a highway. Payments are near-instant and cost almost nothing.</p>
-          <p>Its hold invoices let money be paid but not yet claimed, which is exactly what a safe deal needs. Every PayDuo wallet runs its own Fiber node.</p>
+      <section class="land-sec checks">
+        <h2>Don\u2019t trust us. Check.</h2>
+        <div class="check-grid">
+          <a href="/proof" data-link class="chk"><b>Agreement fingerprint</b><span>The terms you agreed to, sealed. Change one word and the fingerprint changes.</span></a>
+          <a href="/proof" data-link class="chk"><b>Sealed deal record</b><span>Each step is chained to the one before. Edits can\u2019t hide.</span></a>
+          <a href="/proof" data-link class="chk"><b>Channel balances</b><span>See the money leave the buyer, sit held, then land with the seller.</span></a>
+          <a href="/u/tolucouture" data-link class="chk"><b>Seller receipts</b><span>Reputation from settled Fiber payments. Your phone checks each receipt.</span></a>
         </div>
-        <dl class="fiber-facts">
-          <div><dt>Seconds</dt><dd>to release money to the seller</dd></div>
-          <div><dt>Under ₦1</dt><dd>network fee for a payment</dd></div>
-          <div><dt>1 wallet</dt><dd>= 1 Fiber node, opened for you at sign-up</dd></div>
-        </dl>
       </section>
 
       ${seller || buyer ? `<section class="land-sec try" id="try">
         <div class="try-img">${photo('market', 1200)}</div>
         <div class="try-body">
           <h2>Try a deal right now</h2>
-          <p>Open a demo wallet in one tap. Log in as both in two browser tabs to watch the money move from one side to the other.</p>
+          <p>Open a demo wallet in one tap. Use two browser windows, one as Tolu and one as Ada, to watch the money move.</p>
           <div class="try-btns">
             ${seller ? `<button class="btn btn-volt" data-demo="${esc(seller.username)}" data-p="${esc(seller.password)}">Try as Tolu, the seller</button>` : ''}
             ${buyer ? `<button class="btn btn-ghost" data-demo="${esc(buyer.username)}" data-p="${esc(buyer.password)}">Try as Ada, the buyer</button>` : ''}
           </div>
-          <p class="muted small">Demo PINs for payments: ${[seller && `Tolu ${esc(seller.pin)}`, buyer && `Ada ${esc(buyer.pin)}`].filter(Boolean).join(' \u00b7 ')}</p>
+          <p class="small">Demo PINs: ${[seller && `Tolu ${esc(seller.pin)}`, buyer && `Ada ${esc(buyer.pin)}`].filter(Boolean).join(' \u00b7 ')}</p>
         </div>
       </section>` : ''}
-
-      <footer class="land-foot">
-        <p><b>Honest note:</b> PayDuo is a hackathon build on the Fiber testnet. Wallets, locks and releases are real Fiber payments, but the money is test CKB with no value. Bank transfer and card top-ups are simulated.</p>
-        <p class="credits">Photos on <a href="https://unsplash.com/?${UTM}" target="_blank" rel="noopener">Unsplash</a> by ${Object.values(PHOTOS).map((p) => `<a href="https://unsplash.com/@${p.user}?${UTM}" target="_blank" rel="noopener">${esc(p.by)}</a>`).join(', ')}.</p>
-        <p class="muted small"><a href="/proof" data-link>See live proof from our Fiber node</a> · Built for the Fiber Network hackathon</p>
-      </footer>
-    </div>`;
+    </div>
+    ${siteFooter()}`;
 
     $$('[data-demo]').forEach((b) => b.addEventListener('click', () => busy(b, async () => {
       const r = await api('POST', '/api/login', { username: b.dataset.demo, password: b.dataset.p }, { wallet: false });
@@ -931,18 +964,32 @@
       store.set('me', JSON.stringify(r.wallet));
       go(r.wallet.pinSet === false ? '/pin?new=1' : '/', true);
     })));
-    $$('.land a[href^="#"]').forEach((a) => a.addEventListener('click', (e) => {
+    $$('a[href^="#"], a[href^="/#"]').forEach((a) => a.addEventListener('click', (e) => {
+      const t = document.querySelector(a.getAttribute('href').replace(/^\//, ''));
+      if (!t) return;
       e.preventDefault();
-      const t = document.querySelector(a.getAttribute('href'));
-      if (t) t.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      t.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }));
-
-    // Fill the "ways to pay" bars when they scroll into view.
     const ways = $('.ways');
     if (ways && 'IntersectionObserver' in window) {
       const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { ways.classList.add('in'); io.disconnect(); } }), { threshold: 0.35 });
       io.observe(ways);
     } else if (ways) ways.classList.add('in');
+
+    // Live numbers from the hub (the same data the proof page shows).
+    api('GET', '/api/proof', undefined, { wallet: false }).then((p) => {
+      const el = $('#liveText');
+      if (!el) return;
+      const rules = (p.invariants || []).filter((r) => r.ok).length;
+      const bits = [
+        p.hub ? `Fiber hub online (fnn ${esc(p.hub.version)})` : 'Fiber hub offline',
+        `${p.wallets ?? 0} wallet${p.wallets === 1 ? '' : 's'}`,
+        `${p.holds ? p.holds.released : 0} lock${p.holds && p.holds.released === 1 ? '' : 's'} released`,
+        `${p.holds ? p.holds.refunded : 0} refunded`,
+        `${rules} of ${(p.invariants || []).length} money rules passing`,
+      ];
+      el.innerHTML = bits.map((b) => `<span class="lb-i">${b}</span>`).join('');
+    }).catch(() => { const el = $('#liveText'); if (el) el.textContent = 'Live proof from our Fiber hub'; });
   }
 
   // ---------- Proof page (public) ----------
@@ -1054,8 +1101,8 @@
           <li><b>Real bank rails.</b> Naira in and out is simulated.</li>
         </ul>
       </section>
-      <footer class="land-foot"><p class="muted small">Source code and the full write-up are shared with the judges. <a href="/" data-link>Back to PayDuo</a></p></footer>
-    </div>`;
+    </div>
+    ${siteFooter()}`;
     $$('[data-chk]').forEach((b) => b.addEventListener('click', async () => {
       const ok = (await sha256Hex(b.dataset.pre)) === b.dataset.chk;
       b.outerHTML = `<span class="chip ${ok ? 'go' : 'bad'}">${ok ? 'sha256(secret) = payment hash \u2713' : 'does not match'}</span>`;
