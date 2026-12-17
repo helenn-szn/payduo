@@ -1362,3 +1362,10 @@ input[type=file] { width: 100%; font-size: 14px; }
 }
 .step-body .form .btn-row > .btn { flex: 1 1 0; }
 .step-body .form .btn-row > .btn { margin: 0; min-height: 52px; }
+
+/* Who can move this money */
+.keychips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.keychips span { font-size: 12.5px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.keychips span.on { border-color: var(--volt); color: var(--volt); }
+@media (min-width: 641px) { .keychips { justify-content: flex-start; } }
+.try-more a { color: var(--volt); }

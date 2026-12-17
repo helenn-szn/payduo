@@ -60,7 +60,20 @@ function createApp(config) {
   const dataDir = process.env.PAYDUO_DATA_DIR || path.join(__dirname, 'data');
   const uploadsDir = path.join(dataDir, 'uploads');
   const store = new Store(path.join(dataDir, 'orders.json'), config.masterKey || null);
-  const reviewers = new Reviewers(path.join(dataDir, 'reviewers.json'), store);
+  const reviewers = new Reviewers(path.join(dataDir, 'reviewers.json'), store, config.demoReviewer);
+  // Demo deals: both sides are public demo accounts. Only these can be fast-forwarded or decided by the demo reviewer.
+  const demoWalletIds = () => new Set([
+    ...registry.list().filter((w) => w.password).map((w) => w.id),
+    ...(config.demoAccounts || []).map((d) => (registry.find(d.handle) || {}).id).filter(Boolean),
+  ]);
+  const isDemoDeal = (o) => { const ids = demoWalletIds(); return ids.has(o.sellerWalletId) && Boolean(o.buyerWalletId) && ids.has(o.buyerWalletId); };
+  // A reviewer session may act on this order (the demo reviewer only on demo deals).
+  const reviewerFor = (req, order) => {
+    const who = reviewers.fromKey(keyOf(req));
+    if (!who) return null;
+    if (reviewers.isDemo(who) && order && !isDemoDeal(order)) return null;
+    return who;
+  };
   const audit = makeAudit(path.join(dataDir, 'audit.log'));
   const rates = new Rates(config);
   const registry = new WalletRegistry(config);
@@ -138,7 +151,7 @@ function createApp(config) {
   const load = (req, roles) => {
     const order = store.getOrder(req.params.id);
     if (!order) throw httpError(404, 'Order not found');
-    const role = reviewers.fromKey(keyOf(req)) ? 'reviewer' : roleFor(order, keyOf(req), {});
+    const role = reviewerFor(req, order) ? 'reviewer' : roleFor(order, keyOf(req), {});
     if (!role) throw httpError(403, 'This link is not valid for this order.');
     if (roles && !roles.includes(role)) throw httpError(403, `Only the ${roles.join(' or ')} can do this.`);
     return { order, role };
@@ -216,6 +229,7 @@ function createApp(config) {
     return {
       ...publicView(order, role),
       ...(role === 'seller' ? { buyerKey: order.keys.buyer } : {}),
+      demoDeal: isDemoDeal(order),
       sellerDevices: ((store.data.deviceKeys || {})[order.sellerWalletId] || []).map((k) => ({ id: k.id, pub: k.pub })),
       terms: { shipDays: days(t.shipDeadlineSeconds), workDays: days(t.workDeadlineSeconds), checkDays: days(t.checkWindowSeconds) },
       seller: {
@@ -261,6 +275,11 @@ function createApp(config) {
     ]
   ));
 
+  app.get('/api/demo-reviewer', route(async () => {
+    const d = config.demoReviewer;
+    return config.showDemoLogins === false || !d ? null : { username: d.username, password: d.password, pin: d.pin };
+  }));
+
   // A seller's own orders (the seller token is returned when they create their first order).
   app.get('/api/my/orders', route(async (req) => {
     const tok = req.get('x-payduo-seller-token') || req.query.sellerToken;
@@ -273,10 +292,12 @@ function createApp(config) {
 
   // Reviewer: every order with an open dispute.
   app.get('/api/disputes', route(async (req) => {
-    if (!reviewers.fromKey(keyOf(req))) throw httpError(403, 'Please log in as a reviewer.');
+    const who = reviewers.fromKey(keyOf(req));
+    if (!who) throw httpError(403, 'Please log in as a reviewer.');
     return store
       .allOrders()
       .filter((o) => o.stages.some((s) => s.status === 'disputed'))
+      .filter((o) => !reviewers.isDemo(who) || isDemoDeal(o))
       .map((o) => publicView(o, 'reviewer'));
   }));
 
@@ -307,6 +328,12 @@ function createApp(config) {
     const o = store.getOrder(req.params.id);
     if (o.buyerWalletId) needPin(req, o.buyerWalletId); // releasing money is final: ask for the buyer's PIN
     return engine.approve(req.params.id, req.params.i, (req.body || {}).preimages);
+  }));
+  // Demo deals only: skip a stage's waiting time so judges can see auto-refund and auto-release now.
+  app.post('/api/orders/:id/stages/:i/skip-wait', act(['buyer', 'seller', 'reviewer'], (req) => {
+    if (!isDemoDeal(store.getOrder(req.params.id))) throw httpError(403, 'Only demo deals can skip the wait.');
+    audit('demo_skip_wait', { order: req.params.id, stage: Number(req.params.i), ip: req.ip });
+    return engine.skipWait(req.params.id, req.params.i);
   }));
   app.post('/api/orders/:id/stages/:i/seller-share', act(['seller'], (req) => engine.sellerShare(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/problem', act(['buyer'], (req) => engine.openProblem(req.params.id, req.params.i, req.body || {})));

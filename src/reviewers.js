@@ -15,15 +15,23 @@ const MAX_TRIES = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
 class Reviewers {
-  constructor(file, store) {
+  // demo: an optional public reviewer for hackathon judges ({ username, password, pin, name }).
+  // It can only see and decide disputes between demo accounts (the server enforces that).
+  constructor(file, store, demo) {
     this.file = file;
     this.store = store;
     this.tries = {};
+    this.demo = demo && demo.username ? { ...demo, username: String(demo.username).toLowerCase() } : null;
   }
 
   all() {
-    try { return JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { return {}; } // read fresh: the script may add one
+    let list = {};
+    try { list = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* none yet */ } // read fresh: the script may add one
+    if (this.demo) list[this.demo.username] = { name: this.demo.name || 'Demo reviewer', demo: true };
+    return list;
   }
+
+  isDemo(username) { return Boolean(this.demo && username === this.demo.username); }
 
   add(username, name) {
     const list = this.all();
@@ -52,7 +60,8 @@ class Reviewers {
     const u = String(username || '').toLowerCase().replace(/^@/, '');
     const t = this.lock('login:' + u);
     const r = this.all()[u];
-    if (!r || !same(hash(password, r.salt), r.passwordHash)) {
+    const ok = r && (r.demo ? same(password, this.demo.password) : same(hash(password, r.salt), r.passwordHash));
+    if (!ok) {
       this.fail(t);
       throw Object.assign(new Error('Wrong reviewer username or password.'), { status: 401 });
     }
@@ -78,7 +87,8 @@ class Reviewers {
   checkPin(username, pin) {
     const t = this.lock('pin:' + username);
     const r = this.all()[username];
-    if (!r || !same(hash(pin, r.salt + 'pin'), r.pinHash)) {
+    const ok = r && (r.demo ? same(pin, this.demo.pin) : same(hash(pin, r.salt + 'pin'), r.pinHash));
+    if (!ok) {
       this.fail(t);
       throw Object.assign(new Error('Wrong PIN.'), { status: 403 });
     }

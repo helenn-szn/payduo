@@ -98,5 +98,11 @@
       "password": "ada22222demo",
       "pin": "2580"
     }
-  ]
+  ],
+  "demoReviewer": {
+    "username": "judge",
+    "password": "judge-demo-2026",
+    "pin": "2468",
+    "name": "Demo reviewer"
+  }
 }

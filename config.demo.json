@@ -8,14 +8,16 @@
       "name": "Tolu's Couture",
       "handle": "@tolucouture",
       "rpcUrl": "http://127.0.0.1:8227",
-      "pin": "1111", "password": "tolu1111"
+      "pin": "1111",
+      "password": "tolu1111"
     },
     {
       "id": "ada",
       "name": "Ada Obi",
       "handle": "@ada",
       "rpcUrl": "http://127.0.0.1:8237",
-      "pin": "2222", "password": "ada22222"
+      "pin": "2222",
+      "password": "ada22222"
     }
   ],
   "bankDesk": {
@@ -94,5 +96,11 @@
   "usdPerCkb": 0.0008,
   "testCkb": {
     "amountCkb": 1000
+  },
+  "demoReviewer": {
+    "username": "judge",
+    "password": "judge-demo-2026",
+    "pin": "2468",
+    "name": "Demo reviewer"
   }
 }

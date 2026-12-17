@@ -845,6 +845,22 @@ class Engine {
     }
   }
 
+  // Demo only (the server checks): move a stage's next deadline to now, then apply the normal rules.
+  async skipWait(id, i) {
+    return this.withOrder(id, async (order) => {
+      const st = order.stages[Number(i)];
+      if (!st) throw httpError(404, 'No such payment.');
+      const n = now() - 1000;
+      if (st.status === 'locked') st.deliverBy = n;
+      else if (st.status === 'delivered' || st.status === 'submitted') st.releaseAt = n;
+      else if (st.status === 'shipped' || st.status === 'disputed') st.actBy = n;
+      else throw httpError(409, 'Nothing is waiting on a timer here.');
+      this.log(order, 'skip_wait', 'Demo: the waiting time was skipped to show what happens when time runs out.', st.index);
+      await this.applyRules(order);
+      return order;
+    });
+  }
+
   async applyRules(order) {
     if (order.status === 'awaiting_deposit') return this.refreshDeposit(order);
     for (const st of order.stages) {

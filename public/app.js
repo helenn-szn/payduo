@@ -951,6 +951,7 @@
             ${buyer ? `<button class="btn btn-ghost" data-demo="${esc(buyer.username)}" data-p="${esc(buyer.password)}">Try as Ada, the buyer</button>` : ''}
           </div>
           <p class="small">Demo PINs: ${[seller && `Tolu ${esc(seller.pin)}`, buyer && `Ada ${esc(buyer.pin)}`].filter(Boolean).join(' \u00b7 ')}</p>
+          <p class="small try-more"><a href="/own">Run your own Fiber wallet in this browser</a> \u00b7 <a href="/review" data-link>Decide a dispute as a reviewer</a></p>
         </div>
       </section>` : ''}
     </div>
@@ -2237,11 +2238,18 @@
       const current = !finished && (st.status !== 'pending' || (o.status === 'active' && prevDone(o, st)));
       const stepCls = st.status === 'released' ? 'is-done' : ['refunded', 'cancelled', 'disputed'].includes(st.status) ? 'is-bad' : lockedish ? 'is-locked' : current ? 'is-now' : '';
       const shortState = { pending: 'Not started', awaiting_payment: 'Waiting for payment', locked: 'Locked', shipped: 'Shipped', delivered: 'Delivered', submitted: 'Work delivered', disputed: 'Problem reported', released: 'Paid', refunded: 'Refunded', split: 'Split', cancelled: 'Cancelled' }[st.status];
-      const clock = st.status === 'locked' && st.deliverBy ? st.deliverBy : ['delivered', 'submitted'].includes(st.status) ? st.releaseAt : st.status === 'disputed' ? st.actBy : null;
+      const clock = st.status === 'locked' && st.deliverBy ? st.deliverBy : ['delivered', 'submitted'].includes(st.status) ? st.releaseAt : ['disputed', 'shipped'].includes(st.status) ? st.actBy : null;
       const showTitle = o.stages.length > 1 ? st.title : goods ? 'Balance' : 'Payment';
       const bits = [];
       if (current) {
         bits.push(`<p class="step-msg">${esc(stageWords(o, st, r))}${clock ? ` <span class="muted">(<span class="clock" data-until="${clock}"></span> left)</span>` : ''}</p>`);
+        if (lockedish) {
+          const split = (st.locks || []).some((l) => l.custody === 'split');
+          bits.push(`<div class="keychips" aria-label="Who can move this money">${split
+            ? '<span class="on">Buyer: can release</span><span>PayDuo: refund only</span><span>Seller: after delivery</span>'
+            : '<span>PayDuo holds the key</span><span>Moves only by the rules</span>'}</div>`);
+        }
+        if (clock && o.demoDeal && ['buyer', 'seller', 'reviewer'].includes(r)) bits.push(`<button class="link-btn small" data-skip="${st.index}">Skip the wait (demo)</button>`);
         const proof = st.submission || st.shipping;
         if (proof && r !== 'seller') bits.push(`<p class="proof">${st.submission ? 'Work' : 'Tracking'}: <b>${esc(proof.proof)}</b></p>${evidenceThumbs(proof.evidence)}`);
         if (st.dispute) {
@@ -2313,6 +2321,10 @@
       $$('[data-copy]').forEach((b) => b.addEventListener('click', () => copy(`${location.origin}/o/${order.id}?key=${encodeURIComponent(order.buyerKey)}`, 'Link copied')));
       $$('[data-copytext]').forEach((b) => b.addEventListener('click', () => copy(b.dataset.copytext, 'Payment request copied')));
       $$('[data-open]').forEach((b) => b.addEventListener('click', () => { openForm = b.dataset.open; draw(); }));
+      $$('[data-skip]').forEach((b) => b.addEventListener('click', () => {
+        if (!confirm('Demo only: act as if the time has run out?')) return;
+        run(b, () => api('POST', `${base}/stages/${b.dataset.skip}/skip-wait`, {}, k), 'Time skipped');
+      }));
       $$('[data-close]').forEach((b) => b.addEventListener('click', () => { openForm = null; draw(); }));
       const ag = $('#agreeTick');
       if (ag) ag.addEventListener('change', () => { agreedHere = ag.checked; $$('[data-act="pay"], [data-act="paybank"]').forEach((x) => x.classList.toggle('is-off', !agreedHere)); });
@@ -2336,7 +2348,9 @@
         }
         const payNow = () => withPin(`Pay for ${order.title}`, (pin) => run(b, async () => {
           const custody = i == null ? undefined : await buyerCustody(order, i).catch(() => undefined);
-          return api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, { agreementHash, custody }, { ...k, pin });
+          const out = await api('POST', i == null ? `${base}/deposit/pay` : `${base}/stages/${i}/pay`, { agreementHash, custody }, { ...k, pin });
+          if (custody) setTimeout(() => toast('Your phone made the key and split it into 3 shares.'), 1600);
+          return out;
         }, i == null ? 'Deposit paid' : 'Paid and locked', true));
         if (a === 'pay') return payNow();
         if (a === 'paybank') return busy(b, () => bankSheet(Number(b.dataset.amt), order.title, payNow));
@@ -2547,14 +2561,20 @@
     const view = $('#view');
     const key = store.get('reviewerKey');
     if (!key) {
+      let demo = null;
+      try { demo = await api('GET', '/api/demo-reviewer', undefined, { wallet: false }); } catch { /* none */ }
       view.innerHTML = `<div class="login">${brandLink()}
-        <div><h1>Reviewer login</h1><p class="muted" style="margin-top:10px">For PayDuo's dispute reviewers. Each reviewer has their own account.</p></div>
+        <div><h1>Reviewer login</h1><p class="muted" style="margin-top:10px">Reviewers decide disputes.</p></div>
         <form class="form" id="f">
           <label class="field"><span>Reviewer username</span><input class="input" name="u" autocomplete="username" autocapitalize="none" required /></label>
           <label class="field"><span>Password</span><input class="input" name="p" type="password" autocomplete="current-password" required /></label>
           <button class="btn btn-volt btn-block" type="submit">Log in</button>
+          ${demo ? `<button class="btn btn-ghost btn-block" type="button" id="demoRev">Try as the demo reviewer</button>
+          <p class="muted small" style="text-align:center">Demo PIN ${esc(demo.pin)}. Sees only demo deals.</p>` : ''}
         </form></div>`;
       const f = $('#f');
+      const dr = $('#demoRev');
+      if (dr) dr.addEventListener('click', () => { f.u.value = demo.username; f.p.value = demo.password; f.requestSubmit(); });
       f.addEventListener('submit', (e) => {
         e.preventDefault();
         busy(f.querySelector('button'), async () => {
