@@ -16,15 +16,26 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 const { FiberClient, ckbToHex, hexToCkb } = require('./fiber');
 const { newKey, localAddress } = require('./ckb-keys');
+const crypto = require('crypto');
+const os = require('os');
+const secrets = require('./secrets');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const READY = new Set(['ChannelReady', 'CHANNEL_READY']);
+
+// Child processes must not inherit PayDuo's own secrets.
+function cleanEnv() {
+  const env = { ...process.env };
+  for (const k of ['PAYDUO_MASTER_KEY', 'HUB_PASSWORD', 'TOLU_PASSWORD', 'WALLET_PASSWORD', 'REVIEWER_KEY']) delete env[k];
+  return env;
+}
 
 class WalletHost {
   constructor({ config, store, registry, dataDir }) {
     this.config = config;
     this.store = store;
     this.registry = registry;
+    this.masterKey = config.masterKey || null;
     this.opts = {
       mode: 'mock',
       firstPort: 8300,
@@ -72,6 +83,8 @@ class WalletHost {
     const key = newKey(this.opts.network);
     user.ckbAddress = key.address;
     user.lockArg = key.lockArg;
+    // Each wallet's node key gets its own random password, kept encrypted with the master key.
+    if (this.masterKey) user.nodePass = secrets.seal(this.masterKey, crypto.randomBytes(24).toString('hex'));
     this.setStep(user, 'starting');
     this.start(user, key.privHex).catch((err) => this.setStep(user, 'failed', { error: err.message }));
     return user;
@@ -175,12 +188,13 @@ class WalletHost {
   startNode(user) {
     if (this.procs.has(user.id)) return;
     if (!this.opts.fnnPath || !fs.existsSync(this.opts.fnnPath)) throw new Error('walletHost.fnnPath does not point to fnn.exe.');
-    if (!this.opts.password) throw new Error('walletHost.password is not set in config.json.');
+    const pass = user.nodePass ? secrets.open(this.masterKey, user.nodePass) : this.opts.password;
+    if (!pass) throw new Error('walletHost.password is not set in config.json.');
     const dir = this.nodeDir(user);
     const log = fs.openSync(path.join(dir, 'node.log'), 'a');
     const child = spawn(this.opts.fnnPath, ['-c', path.join(dir, 'config.yml'), '-d', dir], {
       cwd: dir,
-      env: { ...process.env, FIBER_SECRET_KEY_PASSWORD: this.opts.password, RUST_LOG: 'info' },
+      env: { ...cleanEnv(), FIBER_SECRET_KEY_PASSWORD: pass, RUST_LOG: 'info' },
       stdio: ['ignore', log, log],
       windowsHide: true,
     });
@@ -218,25 +232,36 @@ class WalletHost {
     return this.opts.funderKeyPath || path.join(this.dataDir, 'funder.key');
   }
 
-  funder() {
+  // The funding account's private key, encrypted on disk when there is a master key.
+  funderPriv() {
     const p = this.funderKeyPath();
     if (!fs.existsSync(p)) {
       const k = newKey(this.opts.network);
       fs.mkdirSync(path.dirname(p), { recursive: true });
-      fs.writeFileSync(p, k.privHex + '\n', { mode: 0o600 });
+      fs.writeFileSync(p, secrets.seal(this.masterKey, k.privHex) + '\n', { mode: 0o600 });
     }
+    const text = fs.readFileSync(p, 'utf8').trim();
+    if (this.masterKey && !secrets.isSealed(text)) fs.writeFileSync(p, secrets.seal(this.masterKey, text) + '\n', { mode: 0o600 }); // encrypt an old plain key
+    return secrets.open(this.masterKey, text);
+  }
+
+  funder() {
     const { lockArgFromPrivkey } = require('./ckb-keys');
     const { scriptToAddress } = require('./ckb-address');
-    const lockArg = lockArgFromPrivkey(fs.readFileSync(p, 'utf8').trim());
+    const lockArg = lockArgFromPrivkey(this.funderPriv());
     return { lockArg, address: scriptToAddress(lockArg, this.opts.network === 'mainnet' ? 'ckb' : 'ckt') };
   }
 
   sendStarterCkb(toAddress) {
     if (!this.opts.ckbCliPath) throw new Error('walletHost.ckbCliPath is not set in config.json.');
-    this.funder();
-    const args = ['--url', this.opts.ckbRpcUrl, 'wallet', 'transfer', '--privkey-path', this.funderKeyPath(), '--to-address', toAddress, '--capacity', String(this.opts.starterCkb)];
+    // ckb-cli needs the key in a file: write it to memory-backed storage for a moment, then delete it.
+    const dir = fs.existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
+    const tmp = path.join(dir, `pd-${crypto.randomBytes(8).toString('hex')}.key`);
+    fs.writeFileSync(tmp, this.funderPriv() + '\n', { mode: 0o600 });
+    const args = ['--url', this.opts.ckbRpcUrl, 'wallet', 'transfer', '--privkey-path', tmp, '--to-address', toAddress, '--capacity', String(this.opts.starterCkb)];
     return new Promise((resolve, reject) => {
-      execFile(this.opts.ckbCliPath, args, { timeout: 120000, windowsHide: true }, (err, stdout, stderr) => {
+      execFile(this.opts.ckbCliPath, args, { timeout: 120000, windowsHide: true, env: cleanEnv() }, (err, stdout, stderr) => {
+        try { fs.unlinkSync(tmp); } catch { /* already gone */ }
         if (err) reject(new Error(`Sending starter CKB failed: ${(stderr || stdout || err.message).toString().trim().slice(0, 300)}`));
         else resolve(stdout.toString().trim());
       });

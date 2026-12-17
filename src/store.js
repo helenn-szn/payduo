@@ -1,15 +1,21 @@
 // Very small JSON file store. Good enough for a hackathon demo; swap for a real database later.
 const fs = require('fs');
 const path = require('path');
+const { seal, open } = require('./secrets');
 
 class Store {
-  constructor(file) {
+  // With a master key, the file on disk is encrypted (AES-256-GCM); an old plain file is encrypted on the next save.
+  constructor(file, masterKey = null) {
     this.file = file;
+    this.key = masterKey;
     this.data = { orders: {}, sellers: {} };
     if (fs.existsSync(file)) {
+      const text = fs.readFileSync(file, 'utf8');
       try {
-        this.data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        this.data = JSON.parse(open(this.key, text));
       } catch (err) {
+        // Never start empty over an encrypted file we can't open: that would wipe everyone's data.
+        if (text.startsWith('pdenc1:')) throw new Error(`Could not open ${file}: ${err.message}`);
         console.error(`Could not read ${file}, starting with an empty store:`, err.message);
       }
     }
@@ -26,7 +32,7 @@ class Store {
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    fs.writeFileSync(tmp, seal(this.key, JSON.stringify(this.data, null, this.key ? 0 : 2)), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
   }
 

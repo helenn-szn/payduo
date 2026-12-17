@@ -14,6 +14,9 @@ const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { Store } = require('./src/store');
+const { keyFrom, loadFromVault } = require('./src/secrets');
+const { Reviewers } = require('./src/reviewers');
+const { makeAudit } = require('./src/audit');
 const { WalletRegistry, WalletService, publicWallet, myWallet } = require('./src/wallets');
 const { WalletHost } = require('./src/wallet-host');
 const { Engine, publicView, roleFor, httpError } = require('./src/engine');
@@ -25,7 +28,8 @@ function loadConfig() {
   config.file = file;
   // Secrets can come from the environment (Fly.io secrets) instead of the file.
   if (process.env.PORT) config.port = Number(process.env.PORT);
-  if (process.env.REVIEWER_KEY) config.reviewerKey = process.env.REVIEWER_KEY;
+  delete config.reviewerKey; // reviewers now have their own accounts (scripts/add-reviewer.js)
+  config.masterKey = keyFrom(process.env.PAYDUO_MASTER_KEY); // from Azure Key Vault, or the environment
   if (process.env.WALLET_PASSWORD) config.walletHost = { ...(config.walletHost || {}), password: process.env.WALLET_PASSWORD };
   return config;
 }
@@ -54,7 +58,9 @@ const ALLOWED_UPLOADS = {
 function createApp(config) {
   const dataDir = process.env.PAYDUO_DATA_DIR || path.join(__dirname, 'data');
   const uploadsDir = path.join(dataDir, 'uploads');
-  const store = new Store(path.join(dataDir, 'orders.json'));
+  const store = new Store(path.join(dataDir, 'orders.json'), config.masterKey || null);
+  const reviewers = new Reviewers(path.join(dataDir, 'reviewers.json'), store);
+  const audit = makeAudit(path.join(dataDir, 'audit.log'));
   const registry = new WalletRegistry(config);
   const wallets = new WalletService({ store, registry, config });
   const host = new WalletHost({ config, store, registry, dataDir });
@@ -115,13 +121,21 @@ function createApp(config) {
   };
   // Money leaving a wallet needs its 4-digit PIN as well as the login.
   const pinOf = (req) => req.get('x-payduo-pin') || (req.body || {}).pin;
-  const needPin = (req, walletId) => wallets.checkPin(walletId, pinOf(req));
+  const needPin = (req, walletId) => {
+    try {
+      wallets.checkPin(walletId, pinOf(req));
+    } catch (err) {
+      audit('pin_failed', { wallet: walletId, path: req.path, ip: req.ip });
+      throw err;
+    }
+    audit('money_action', { wallet: walletId, path: req.path, ip: req.ip });
+  };
   const payerOf = (req, order) => (optionalWallet(req) || {}).id || order.buyerWalletId;
 
   const load = (req, roles) => {
     const order = store.getOrder(req.params.id);
     if (!order) throw httpError(404, 'Order not found');
-    const role = roleFor(order, keyOf(req), config);
+    const role = reviewers.fromKey(keyOf(req)) ? 'reviewer' : roleFor(order, keyOf(req), {});
     if (!role) throw httpError(403, 'This link is not valid for this order.');
     if (roles && !roles.includes(role)) throw httpError(403, `Only the ${roles.join(' or ')} can do this.`);
     return { order, role };
@@ -207,7 +221,7 @@ function createApp(config) {
 
   // Reviewer: every order with an open dispute.
   app.get('/api/disputes', route(async (req) => {
-    if (!config.reviewerKey || keyOf(req) !== config.reviewerKey) throw httpError(403, 'Reviewer key required.');
+    if (!reviewers.fromKey(keyOf(req))) throw httpError(403, 'Please log in as a reviewer.');
     return store
       .allOrders()
       .filter((o) => o.stages.some((s) => s.status === 'disputed'))
@@ -244,14 +258,40 @@ function createApp(config) {
   }));
   app.post('/api/orders/:id/stages/:i/problem', act(['buyer'], (req) => engine.openProblem(req.params.id, req.params.i, req.body || {})));
   app.post('/api/orders/:id/stages/:i/respond', act(['seller'], (req) => engine.respond(req.params.id, req.params.i, req.body || {})));
-  app.post('/api/orders/:id/stages/:i/resolve', act(['reviewer'], (req) => engine.resolve(req.params.id, req.params.i, req.body || {})));
+  app.post('/api/orders/:id/stages/:i/resolve', act(['reviewer'], (req) => {
+    const who = reviewers.fromKey(keyOf(req));
+    reviewers.checkPin(who, pinOf(req)); // deciding a dispute moves money: the reviewer's own PIN
+    audit('dispute_decided', { reviewer: who, order: req.params.id, stage: Number(req.params.i), outcome: (req.body || {}).outcome, ip: req.ip });
+    return engine.resolve(req.params.id, req.params.i, req.body || {});
+  }));
+  app.post('/api/reviewer/login', limit('rlogin', 20, 15 * 60 * 1000), route(async (req) => {
+    try {
+      const r = reviewers.login((req.body || {}).username, (req.body || {}).password);
+      audit('reviewer_login', { reviewer: r.reviewer.username, ip: req.ip });
+      return r;
+    } catch (err) {
+      audit('reviewer_login_failed', { username: String((req.body || {}).username || '').slice(0, 40), ip: req.ip });
+      throw err;
+    }
+  }));
+  app.post('/api/reviewer/logout', route(async (req) => reviewers.logout(keyOf(req))));
 
   // ----- Cancel (only while no money is locked) -----
   app.post('/api/orders/:id/cancel', act(['seller', 'buyer'], (req, role) => engine.cancel(req.params.id, role)));
 
   // ----- Wallet -----
 
-  app.post('/api/login', limit('login', 30, 15 * 60 * 1000), route(async (req) => wallets.login((req.body || {}).username, (req.body || {}).password)));
+  app.post('/api/login', limit('login', 30, 15 * 60 * 1000), route(async (req) => {
+    const who = String((req.body || {}).username || '').slice(0, 40);
+    try {
+      const r = wallets.login(who, (req.body || {}).password);
+      audit('login', { wallet: r.wallet.id, ip: req.ip });
+      return r;
+    } catch (err) {
+      audit('login_failed', { username: who, ip: req.ip });
+      throw err;
+    }
+  }));
   app.post('/api/logout', route(async (req) => wallets.logout(walletKeyOf(req))));
   app.post('/api/wallet/pin', route(async (req) => wallets.setPin(needWallet(req).id, req.body || {})));
   app.get('/api/signup/check', route(async (req) => {
@@ -276,10 +316,14 @@ function createApp(config) {
   }));
   // For the team: how sign-up wallets are made, and PayDuo's starter-CKB account to fund from the faucet.
   app.get('/api/admin/host', route(async (req) => {
-    if (!config.reviewerKey || keyOf(req) !== config.reviewerKey) throw httpError(403, 'Reviewer key required.');
+    if (!reviewers.fromKey(keyOf(req))) throw httpError(403, 'Please log in as a reviewer.');
     return host.status();
   }));
-  app.post('/api/signup', limit('signup', config.signupPerHour || 5, 60 * 60 * 1000), route(async (req) => wallets.signup(req.body || {})));
+  app.post('/api/signup', limit('signup', config.signupPerHour || 5, 60 * 60 * 1000), route(async (req) => {
+    const r = await wallets.signup(req.body || {});
+    audit('signup', { wallet: r.wallet.id, ip: req.ip });
+    return r;
+  }));
 
   // Look someone up before sending to them.
   app.get('/api/users/:handle', route(async (req) => {
@@ -340,8 +384,13 @@ function createApp(config) {
   return { app, engine, store, wallets, registry, host };
 }
 
-if (require.main === module) {
+async function main() {
+  if (process.env.KEYVAULT_URL) {
+    await loadFromVault(); // secrets come from Azure Key Vault, not from files on this server
+    console.log('Secrets loaded from Azure Key Vault.');
+  }
   const config = loadConfig();
+  if (!config.masterKey) console.log('Note: no master key, so data and wallet keys are stored unencrypted (fine for local demos only).');
   const { app, engine, host } = createApp(config);
   host.startAll().catch((err) => console.error(err.message));
   process.on('SIGINT', () => { host.stopAll(); process.exit(0); });
@@ -352,9 +401,10 @@ if (require.main === module) {
   app.listen(config.port, () => {
     console.log(`PayDuo API is running: http://localhost:${config.port}`);
     console.log(`Using ${config.file}. Wallets: ${(config.wallets || []).map((w) => `${w.handle} -> ${w.rpcUrl}`).join(', ')}`);
-    if (!config.reviewerKey || /demo|change/i.test(config.reviewerKey))
-      console.log('Warning: set your own "reviewerKey" in config.json before letting anyone else use this.');
+    console.log('Reviewers log in at /review. Make an account with: node scripts/add-reviewer.js <username> "<Full name>"');
   });
 }
+
+if (require.main === module) main().catch((err) => { console.error(err.message); process.exit(1); });
 
 module.exports = { createApp, loadConfig };

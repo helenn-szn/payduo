@@ -14,14 +14,13 @@ const { scriptToAddress } = require('../src/ckb-address');
 const { createApp } = require('../server');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const REVIEWER = 'test-reviewer-key';
+let REVIEWER = null; // a reviewer session, made by startApp()
 
 function makeConfig(overrides = {}, webhookUrl = '') {
   return {
     port: 0,
     network: 'testnet',
     currency: 'Fibt',
-    reviewerKey: REVIEWER,
     wallets: [
       { id: 'tolu', name: "Tolu's Couture", handle: '@tolucouture', rpcUrl: 'http://127.0.0.1:18227', pin: '1357', password: 'tolu1111' },
       { id: 'ada', name: 'Ada', handle: '@ada', rpcUrl: 'http://127.0.0.1:18237', pin: '1357', password: 'ada22222' },
@@ -48,6 +47,11 @@ function makeConfig(overrides = {}, webhookUrl = '') {
 
 function startApp(config) {
   process.env.PAYDUO_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'payduo-'));
+  // A reviewer account with a known password and PIN, the way scripts/add-reviewer.js would make one.
+  const crypto = require('crypto');
+  const salt = 'testsalt';
+  const h = (x, sl) => crypto.scryptSync(String(x), sl, 32).toString('hex');
+  fs.writeFileSync(path.join(process.env.PAYDUO_DATA_DIR, 'reviewers.json'), JSON.stringify({ judge: { name: 'Judge', salt, passwordHash: h('judge-pass-1', salt), pinHash: h('1357', salt + 'pin') } }));
   const { app, engine } = createApp(config);
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -96,6 +100,7 @@ async function main() {
 
   const A = startApp(makeConfig({}, hookUrl));
   const { ok, call, engine } = A;
+  REVIEWER = (await ok('POST', '/api/reviewer/login', { body: { username: 'judge', password: 'judge-pass-1' } })).reviewerKey;
 
   const results = [];
   const test = async (name, fn) => {
@@ -506,6 +511,23 @@ async function main() {
     assert.strictEqual(done.status, 'credited');
     assert.strictEqual((await balances()).buyer_ckb - before.buyer_ckb, 495);
     assert.strictEqual((await call('POST', `/api/wallet/topup/${t.ref}/confirm`, { wallet: W.ada })).status, 409);
+  });
+
+  await test('Reviewers: own accounts, wrong password refused, deciding needs their PIN, data file is encrypted with a master key', async () => {
+    assert.strictEqual((await call('POST', '/api/reviewer/login', { body: { username: 'judge', password: 'nope' } })).status, 401);
+    assert.strictEqual((await call('GET', '/api/disputes', { key: 'test-reviewer-key' })).status, 403); // the old shared key is gone
+    assert.strictEqual((await call('GET', '/api/disputes', { key: REVIEWER })).status, 200);
+    const secrets = require('../src/secrets');
+    const k = secrets.keyFrom(require('crypto').randomBytes(32).toString('hex'));
+    const { Store } = require('../src/store');
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pdenc-')), 'orders.json');
+    const st = new Store(f, k);
+    st.data.users.x = { name: 'Secret Name', phone: '08031234567' };
+    st.save();
+    const raw = fs.readFileSync(f, 'utf8');
+    assert.ok(raw.startsWith('pdenc1:') && !raw.includes('Secret Name'));
+    assert.strictEqual(new Store(f, k).data.users.x.name, 'Secret Name');
+    assert.throws(() => new Store(f, null)); // never opens (or wipes) an encrypted file without the key
   });
 
   await test('Sign-up from scratch: checks every requirement, creates a brand-new wallet, then it can receive', async () => {

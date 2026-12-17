@@ -11,7 +11,7 @@ You need the Fly command-line tool (`fly`) and a Fly.io account. In PowerShell, 
 fly auth login
 fly launch --no-deploy --copy-config --name payduo-helen
 fly volumes create payduo_data --size 3 --region lhr
-fly secrets set HUB_PASSWORD="..." TOLU_PASSWORD="..." WALLET_PASSWORD="..." REVIEWER_KEY="..."
+fly secrets set HUB_PASSWORD="..." TOLU_PASSWORD="..." WALLET_PASSWORD="..."
 fly deploy
 ```
 
@@ -20,12 +20,12 @@ fly deploy
   - `HUB_PASSWORD` locks the hub node's key.
   - `TOLU_PASSWORD` locks Tolu's demo wallet node's key.
   - `WALLET_PASSWORD` locks the keys of wallets made at sign-up.
-  - `REVIEWER_KEY` opens the reviewer page and the admin page.
+  - Reviewers have their own accounts: `node scripts/add-reviewer.js <username> "<Full name>"` prints a password and PIN once.
 - The server stays on all the time (`auto_stop_machines = "off"`), because PayDuo checks deal deadlines every few seconds.
 
 ## 2. Fund the nodes
 
-Open `https://payduo-helen.fly.dev/api/admin/host?key=YOUR_REVIEWER_KEY`. It lists:
+Log in at `/review` as a reviewer, then open `/api/admin/host` with that reviewer login. It lists:
 
 - `nodes`: the hub and Tolu, each with its CKB `address` and `onChainCkb`.
 - `funderAddress`: PayDuo's starter account, which pays 200 CKB to each new sign-up.
@@ -49,3 +49,10 @@ Push to GitHub. Vercel updates the screens by itself. For the backend, run `fly 
 ## Costs
 
 Fly.io's free plan includes $5 of usage a month. A 2 GB server running all month costs more than that, so the rest is pay-as-you-go. Stop it after judging with `fly scale count 0`.
+
+## Azure (current host)
+
+1. In Azure Cloud Shell, create a Key Vault and let the VM read it (see the security review for the exact commands).
+2. Copy the package to the VM and run: `sudo KEYVAULT_URL=https://<vault>.vault.azure.net DOMAIN=<name>.cloudapp.azure.com bash payduo/deploy/azure-setup.sh`
+   It moves every secret into Key Vault, leaves none on disk, encrypts the data file and wallet keys, and sets up nightly backups.
+3. Make a reviewer: `sudo docker exec payduo node scripts/add-reviewer.js <username> "<Full name>"`.

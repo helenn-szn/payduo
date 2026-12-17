@@ -1432,7 +1432,8 @@
       $$('[data-resolve]').forEach((b) => b.addEventListener('click', () => {
         const i = b.dataset.i;
         const note = ($(`[data-note="${i}"]`) || {}).value || '';
-        run(b, () => api('POST', `${base}/stages/${i}/resolve`, { outcome: b.dataset.resolve, note }, k), 'Decision saved');
+        const words = { seller: 'Pay the seller', buyer: 'Refund the buyer', split: 'Split the payment' }[b.dataset.resolve];
+        withPin(`${words}: this decision is final`, (pin) => run(b, () => api('POST', `${base}/stages/${i}/resolve`, { outcome: b.dataset.resolve, note }, { ...k, pin }), 'Decision saved', true));
       }));
       $$('form[data-form]').forEach((fm) => fm.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -1520,31 +1521,48 @@
 
   async function viewReview() {
     const view = $('#view');
-    const key = new URLSearchParams(location.search).get('key') || store.get('reviewerKey');
+    const key = store.get('reviewerKey');
     if (!key) {
-      view.innerHTML = `<div class="narrow"><div class="page-head"><h1>Reviewer</h1><p class="muted">Decide disputes using both sides' evidence.</p></div>
-        <form class="form" id="f"><label class="field"><span>Reviewer key</span><input class="input" name="k" required /></label><button class="btn btn-volt">Open disputes</button></form></div>`;
-      $('#f').addEventListener('submit', (e) => { e.preventDefault(); store.set('reviewerKey', e.target.k.value.trim()); render(); });
+      view.innerHTML = `<div class="login">${brandLink()}
+        <div><h1>Reviewer login</h1><p class="muted" style="margin-top:10px">For PayDuo's dispute reviewers. Each reviewer has their own account.</p></div>
+        <form class="form" id="f">
+          <label class="field"><span>Reviewer username</span><input class="input" name="u" autocomplete="username" autocapitalize="none" required /></label>
+          <label class="field"><span>Password</span><input class="input" name="p" type="password" autocomplete="current-password" required /></label>
+          <button class="btn btn-volt btn-block" type="submit">Log in</button>
+        </form></div>`;
+      const f = $('#f');
+      f.addEventListener('submit', (e) => {
+        e.preventDefault();
+        busy(f.querySelector('button'), async () => {
+          const r = await api('POST', '/api/reviewer/login', { username: f.u.value.trim(), password: f.p.value }, { wallet: false });
+          store.set('reviewerKey', r.reviewerKey);
+          store.set('reviewerName', r.reviewer.name);
+          render();
+        });
+      });
       return;
     }
-    store.set('reviewerKey', key);
     let list;
     try {
       list = await api('GET', '/api/disputes', undefined, { key, wallet: false });
     } catch (err) {
       store.set('reviewerKey', null);
-      throw err;
+      throw new Error('Your reviewer login has ended. Please log in again.');
     }
-    view.innerHTML = `<div class="narrow"><div class="page-head"><h1>Disputes</h1><p class="muted">${list.length ? `${list.length} waiting for a decision` : 'Nothing to decide right now.'}</p></div>
-      <ul class="list">${list.map((o) => {
+    view.innerHTML = `<div class="narrow"><div class="page-head"><p class="muted small">Signed in as ${esc(store.get('reviewerName') || 'reviewer')}</p><h1>Disputes</h1><p class="muted">${list.length ? `${list.length} waiting for a decision` : 'Nothing to decide right now.'}</p></div>
+      ${list.length ? `<ul class="list">${list.map((o) => {
         const st = o.stages.find((s) => s.status === 'disputed');
         return `<li><a class="row" href="/o/${o.id}?key=${encodeURIComponent(key)}" data-link><span class="row-icon locked">!</span>
           <span><span class="row-title">${esc(o.title)}</span><span class="row-sub">${esc(o.buyerName)}: ${esc(st.dispute.reason)}</span></span>
           <span class="row-amt"><span class="num">${fmt(st.amountCkb)}</span> CKB<br><span class="clock small" data-until="${st.actBy}"></span></span></a></li>`;
-      }).join('')}</ul>
-      <button class="link-btn" id="lo" style="margin-top:24px">Forget reviewer key</button></div>`;
+      }).join('')}</ul>` : `<div class="empty-art">${UI.art.shield({ size: 7 })}<p><b>All clear</b></p><p class="muted">New disputes show up here.</p></div>`}
+      <button class="btn btn-ghost btn-block logout" id="lo" style="margin-top:24px">${UI.icons.logout}Log out</button></div>`;
     $$('[data-until]').forEach((c) => (c.textContent = 'decide in ' + left(Number(c.dataset.until))));
-    $('#lo').addEventListener('click', () => { store.set('reviewerKey', null); render(); });
+    $('#lo').addEventListener('click', async () => {
+      await api('POST', '/api/reviewer/logout', undefined, { key, wallet: false }).catch(() => {});
+      store.set('reviewerKey', null);
+      render();
+    });
   }
 
   render();

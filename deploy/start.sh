@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts the hub node and Tolu's demo wallet node (keeps them running), then PayDuo.
-# Passwords come from Fly secrets: HUB_PASSWORD, TOLU_PASSWORD (and WALLET_PASSWORD, REVIEWER_KEY for PayDuo).
+# Passwords come from Azure Key Vault (KEYVAULT_URL) or the environment: HUB_PASSWORD, TOLU_PASSWORD, WALLET_PASSWORD, PAYDUO_MASTER_KEY.
 set -u
 mkdir -p ${DATA_DIR:-/data}/home ${DATA_DIR:-/data}/payduo ${DATA_DIR:-/data}/wallets
 
@@ -21,6 +21,11 @@ start_node() { # name rpcPort p2pPort password
   ) &
 }
 
+# On Azure, the node passwords come from Key Vault (KEYVAULT_URL), never from a file.
+if [ -n "${KEYVAULT_URL:-}" ]; then
+  until VARS="$(node ${APP_DIR:-/app}/scripts/vault-env.js)"; do echo "Waiting for Key Vault..."; sleep 10; done
+  eval "$VARS"
+fi
 : "${HUB_PASSWORD:?Set it with: fly secrets set HUB_PASSWORD=...}"
 : "${TOLU_PASSWORD:?Set it with: fly secrets set TOLU_PASSWORD=...}"
 start_node hub 8247 8248 "$HUB_PASSWORD"

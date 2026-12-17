@@ -6,7 +6,7 @@
 //   npm run demo-flow -- milestones   -> 3-stage freelance job
 //   npm run demo-flow -- wallet       -> send, receive, bank withdrawal and bank top-up
 //
-// PayDuo must already be running (npm start). Uses the reviewerKey from your config.
+// PayDuo must already be running (npm start). The dispute demo needs a reviewer account (scripts/add-reviewer.js).
 
 const { loadConfig } = require('../server');
 
@@ -95,7 +95,11 @@ async function main() {
     await call('POST', `/api/orders/${id}/stages/0/problem`, c.buyerKey, { reason: 'Left shoe scuffed', evidence: ['photo-of-scuff.jpg'] });
     await call('POST', `/api/orders/${id}/stages/0/respond`, c.sellerKey, { response: 'Happy to give 20% back', evidence: [] });
     say('Reviewer decides on a split...');
-    const o = await call('POST', `/api/orders/${id}/stages/0/resolve`, config.reviewerKey, { outcome: 'split', note: 'Minor damage' });
+    // Reviewer login: set REVIEWER_USER, REVIEWER_PASSWORD and REVIEWER_PIN (made with scripts/add-reviewer.js).
+    if (!process.env.REVIEWER_USER) { console.log('  Skipped: set REVIEWER_USER, REVIEWER_PASSWORD and REVIEWER_PIN to run the decision.'); return; }
+    const rk = (await call('POST', '/api/reviewer/login', null, { username: process.env.REVIEWER_USER, password: process.env.REVIEWER_PASSWORD })).reviewerKey;
+    PIN.buyer = process.env.REVIEWER_PIN;
+    const o = await call('POST', `/api/orders/${id}/stages/0/resolve`, rk, { outcome: 'split', note: 'Minor damage' });
     console.log(`  Stage is now: ${o.stages[0].status}. ${o.stages[0].locks[0].amountCkb} CKB to the seller, ${o.stages[0].locks[1].amountCkb} CKB back to the buyer.`);
   }
 
