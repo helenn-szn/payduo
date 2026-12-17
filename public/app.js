@@ -1377,12 +1377,24 @@
     }
     // First: buying or selling?
     function choose() {
-      view.innerHTML = `<div class="narrow wizard">
+      view.innerHTML = `<div class="wide wizard role-page">
         <button type="button" class="back back-btn" id="cback">${UI.icons.back}Cancel</button>
         <div class="page-head"><h1>Start a safe deal</h1><p class="muted">Either side can start. Money is held safely until the buyer gets what they paid for.</p></div>
-        <div class="pay-opts role-pick">
-          <button type="button" class="pay-opt" data-mode="sell"><span class="pay-ico">${icons.receive}</span><span class="pay-body"><span class="pay-name">I\u2019m selling</span><span class="pay-say">Create a payment link or QR code for your buyer.</span></span><span class="chev">\u203a</span></button>
-          <button type="button" class="pay-opt" data-mode="buy"><span class="pay-ico">${icons.send}</span><span class="pay-body"><span class="pay-name">I\u2019m buying</span><span class="pay-say">Ask a seller on PayDuo to start a deal with you. You pay only after they accept.</span></span><span class="chev">\u203a</span></button>
+        <div class="role-grid">
+          <button type="button" class="role-card" data-mode="sell">
+            <span class="role-art">${UI.art.box({ size: 6 })}</span>
+            <span class="role-title">I\u2019m selling</span>
+            <span class="role-sub">Get paid safely for an item or a service.</span>
+            <ol class="role-steps"><li>Set your price</li><li>Share a link or QR code</li><li>Get paid when they receive it</li></ol>
+            <span class="role-cta">Create a payment link</span>
+          </button>
+          <button type="button" class="role-card" data-mode="buy">
+            <span class="role-art">${UI.art.shield({ size: 6 })}</span>
+            <span class="role-title">I\u2019m buying</span>
+            <span class="role-sub">Pay a seller with your money held safe.</span>
+            <ol class="role-steps"><li>Enter the seller\u2019s account number</li><li>They accept the deal</li><li>Pay; it\u2019s held until you receive it</li></ol>
+            <span class="role-cta">Request a deal</span>
+          </button>
         </div></div>`;
       $('#cback').addEventListener('click', () => go('/'));
       $$('[data-mode]').forEach((b) => b.addEventListener('click', () => {

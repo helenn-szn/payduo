@@ -899,3 +899,38 @@ a.switch-row { text-decoration: none; color: inherit; }
 .proposal { margin: 18px 0; border: 1px solid rgba(166, 240, 90, 0.35); }
 .proposal .btn-row { margin-top: 4px; }
 .pay-ico svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- Start a safe deal: buying or selling ---------- */
+.role-page { max-width: 860px; }
+.role-page .page-head .muted { max-width: 52ch; }
+.role-grid { display: grid; gap: 16px; }
+@media (min-width: 720px) { .role-grid { grid-template-columns: 1fr 1fr; gap: 20px; } }
+.role-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px; text-align: left; cursor: pointer;
+  padding: 26px 24px 22px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line);
+  color: inherit; font: inherit; transition: border-color .15s, transform .15s, background .15s;
+}
+.role-card:hover { border-color: var(--volt); background: #0b1a10; transform: translateY(-2px); }
+.role-card:focus-visible { outline: 2px solid var(--volt); outline-offset: 3px; }
+.role-art { height: 84px; display: flex; align-items: flex-end; margin-bottom: 6px; }
+.role-art .pix { width: auto; height: 72px; }
+.role-title { font-family: var(--display); font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+.role-sub { color: var(--muted); font-size: 16px; }
+.role-steps { margin: 8px 0 6px; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 10px; width: 100%; }
+.role-steps li { counter-increment: s; display: flex; align-items: center; gap: 12px; font-size: 15px; }
+.role-steps li::before {
+  content: counter(s); flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--volt-soft); color: var(--volt); font-weight: 700; font-size: 13px;
+}
+.role-cta {
+  margin-top: auto; width: 100%; text-align: center; padding: 14px; border-radius: var(--pill);
+  background: var(--raise); border: 1px solid var(--line); font-weight: 700; transition: background .15s, color .15s;
+}
+.role-card:hover .role-cta { background: var(--volt); color: var(--volt-ink); border-color: var(--volt); }
+@media (max-width: 700px) {
+  .role-steps { display: none; }
+  .role-art { height: 56px; }
+  .role-art .pix { height: 50px; }
+  .role-card { padding: 20px; }
+  .role-title { font-size: 22px; }
+}
