@@ -13,7 +13,7 @@ PayDuo isn't trying to be another payment link. It makes **doing business with a
 
 - **Live app:** https://payduo.vercel.app (one tap "Try as Tolu, the seller" or "Try as Ada, the buyer")
 - **Live proof from our Fiber node:** https://payduo.vercel.app/proof
-- **Demo video:** _link added on submission_
+- **Demo video:** https://youtu.be/JGxTrRuGtbA
 - **Hackathon:** Show Me the Use Case: Fiber Network Product Hackathon (Nervos Community Catalyst, on CKBoost, 4–18 Dec 2026). New project, built during the hackathon.
 
 ## Screenshots
