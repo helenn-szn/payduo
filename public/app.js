@@ -2610,8 +2610,19 @@
           <span><span class="row-title">${esc(o.title)}</span><span class="row-sub">${esc(o.buyerName)}: ${esc(st.dispute.reason)}</span></span>
           <span class="row-amt"><span class="num">${fmt(st.amountCkb)}</span> CKB<br><span class="clock small" data-until="${st.actBy}"></span></span></a></li>`;
       }).join('')}</ul>` : `<div class="empty-art">${UI.art.shield({ size: 7 })}<p><b>All clear</b></p><p class="muted">New disputes show up here.</p></div>`}
+      <div id="signups"></div>
       <button class="btn btn-ghost btn-block logout" id="lo" style="margin-top:24px">${UI.icons.logout}Log out</button></div>`;
     $$('[data-until]').forEach((c) => (c.textContent = 'decide in ' + left(Number(c.dataset.until))));
+    // Team reviewers also see who has signed up (the demo reviewer gets a 403 and sees nothing).
+    api('GET', '/api/admin/signups', undefined, { key, wallet: false }).then((r) => {
+      const words = { ready: 'Active', needs_funding: 'Not activated', starting: 'Setting up', funding: 'Setting up', connecting: 'Setting up', failed: 'Setup failed' };
+      const when = (t) => (t ? new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+      $('#signups').innerHTML = `<div class="page-head" style="margin-top:32px"><h1>Sign-ups</h1>
+        <p class="muted">${r.total} people \u00b7 ${r.today} today \u00b7 ${r.active} active</p></div>
+        ${r.people.length ? `<ul class="list">${r.people.map((p) => `<li class="row"><span class="row-icon ${p.status === 'ready' ? 'in' : ''}">${esc((p.name || '?')[0].toUpperCase())}</span>
+          <span><span class="row-title">${esc(p.name)} <span class="muted">${esc(p.handle)}</span></span><span class="row-sub">Joined ${esc(when(p.joinedAt))} \u00b7 ${esc(words[p.status] || p.status)}${p.deals ? ` \u00b7 ${p.deals} deal${p.deals > 1 ? 's' : ''}` : ''}</span></span></li>`).join('')}</ul>`
+          : '<p class="muted">No sign-ups yet.</p>'}`;
+    }).catch(() => {});
     $('#lo').addEventListener('click', async () => {
       await api('POST', '/api/reviewer/logout', undefined, { key, wallet: false }).catch(() => {});
       store.set('reviewerKey', null);

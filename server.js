@@ -500,6 +500,26 @@ function createApp(config) {
     p.ownWallets = Object.values(store.data.own || {}).filter((x) => x.ownNodePubkey).length;
     return p;
   }));
+  // Who has signed up, for the team only (not the public demo reviewer). No phone numbers or keys.
+  app.get('/api/admin/signups', route(async (req) => {
+    const who = reviewers.fromKey(keyOf(req));
+    if (!who || reviewers.isDemo(who)) throw httpError(403, 'Only PayDuo team reviewers can see sign-ups.');
+    const orders = store.allOrders();
+    const lastSeen = {};
+    for (const s of Object.values(store.data.sessions || {})) if (s.walletId) lastSeen[s.walletId] = Math.max(lastSeen[s.walletId] || 0, s.at || 0);
+    const people = Object.values(store.data.users || {})
+      .map((u) => ({
+        name: u.name,
+        handle: u.handle,
+        joinedAt: u.createdAt,
+        status: (u.setup && u.setup.status) || 'ready',
+        deals: orders.filter((o) => o.sellerWalletId === u.id || o.buyerWalletId === u.id).length,
+        lastSeen: lastSeen[u.id] || null,
+      }))
+      .sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0));
+    const day = Date.now() - 24 * 3600 * 1000;
+    return { total: people.length, today: people.filter((p) => p.joinedAt > day).length, active: people.filter((p) => p.status === 'ready').length, people };
+  }));
   app.get('/api/admin/host', route(async (req) => {
     if (!reviewers.fromKey(keyOf(req))) throw httpError(403, 'Please log in as a reviewer.');
     return host.status();
