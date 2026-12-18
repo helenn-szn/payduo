@@ -8,6 +8,10 @@
 //   3. connecting: the hub connects to the new wallet and opens a payment channel to it
 //   4. ready
 //
+// Steps 2 and 3 wait for the CKB chain twice, which takes a few minutes. To make sign-up fast, the
+// host keeps a small pool of spare wallets that are already set up ("ready spares"). A new user
+// takes one of those, so activating takes seconds, and a replacement is set up in the background.
+//
 // Mode "fnn" runs real Fiber nodes on this computer. Mode "mock" asks the pretend Fiber server
 // (npm run mock) for a new pretend node instead, for testing.
 
@@ -47,6 +51,9 @@ class WalletHost {
     };
     this.dataDir = dataDir;
     this.procs = new Map();
+    this.store.data.spares = this.store.data.spares || []; // wallets set up ahead of time, not yet given to anyone
+    this.poolSize = Number(this.opts.poolSize ?? (this.opts.mode === 'mock' ? 0 : 2));
+    this.filling = false;
     this.hub = config.bankDesk && config.bankDesk.rpcUrl ? new FiberClient(config.bankDesk.rpcUrl, 'hub') : null;
   }
 
@@ -58,8 +65,12 @@ class WalletHost {
     return Object.values(this.store.data.users);
   }
 
+  spares() {
+    return this.store.data.spares;
+  }
+
   nextPort() {
-    const used = new Set(this.users().map((u) => u.rpcPort));
+    const used = new Set([...this.users(), ...this.spares()].map((u) => u.rpcPort));
     let p = this.opts.firstPort;
     while (used.has(p)) p += 10;
     return p;
@@ -68,6 +79,10 @@ class WalletHost {
   setStep(user, status, extra = {}) {
     user.setup = { ...(user.setup || {}), status, ...extra, at: Date.now() };
     if (status !== 'failed') delete user.setup.error;
+    if (user.spare) {
+      this.store.save(); // a spare lives in store.data.spares, not in users
+      return;
+    }
     this.store.data.users[user.id] = user;
     this.store.save();
     const w = this.registry.get(user.id);
@@ -76,6 +91,7 @@ class WalletHost {
 
   // Start setting up a new user's wallet. Runs in the background; progress is saved on user.setup.
   create(user) {
+    if (this.takeSpare(user)) return user;
     const port = this.nextPort();
     user.rpcPort = port;
     user.p2pPort = port + 1;
@@ -109,6 +125,84 @@ class WalletHost {
     return this.activate(user);
   }
 
+  // ---------- spare wallets, set up ahead of time ----------
+
+  // Gives the new user a spare wallet that is already funded and connected. Returns false if none is ready.
+  takeSpare(user) {
+    const list = this.spares();
+    const i = list.findIndex((s) => s.setup && s.setup.status === 'ready');
+    if (i < 0) {
+      this.fillPool();
+      return false;
+    }
+    const [s] = list.splice(i, 1);
+    for (const k of ['nodeId', 'rpcPort', 'p2pPort', 'rpcUrl', 'ckbAddress', 'lockArg', 'nodePass', 'pubkey']) if (s[k] !== undefined) user[k] = s[k];
+    // Already funded and connected: "Add CKB" only has to send the first CKB, over Fiber, in seconds.
+    this.setStep(user, 'needs_funding', { funded: true, prewarmed: true });
+    this.fillPool();
+    return true;
+  }
+
+  // Keeps poolSize spare wallets set up, one at a time, in the background.
+  fillPool() {
+    if (this.filling || !this.poolSize || !this.hub) return;
+    this.filling = true;
+    (async () => {
+      try {
+        for (;;) {
+          const list = this.spares();
+          const broken = list.find((s) => s.setup && s.setup.status === 'failed');
+          if (broken && Date.now() - broken.setup.at < 5 * 60 * 1000) break; // wait a bit before retrying a failed one
+          if (broken) {
+            await this.buildSpare(broken);
+            continue;
+          }
+          const busy = list.find((s) => s.setup && s.setup.status !== 'ready');
+          if (busy) {
+            await this.buildSpare(busy); // was interrupted (e.g. by a restart): carry on
+            continue;
+          }
+          if (list.length >= this.poolSize) break;
+          await this.buildSpare(this.newSpare());
+        }
+      } catch (err) {
+        console.error(`Spare wallet setup stopped: ${err.message}`);
+      } finally {
+        this.filling = false;
+      }
+    })();
+    // Check again later, in case a spare failed or one was taken while busy.
+    if (!this.poolTimer) this.poolTimer = setInterval(() => this.fillPool(), 5 * 60 * 1000);
+    if (this.poolTimer.unref) this.poolTimer.unref();
+  }
+
+  newSpare() {
+    const port = this.nextPort();
+    const key = newKey(this.opts.network);
+    const s = { spare: true, nodeId: 'spare_' + crypto.randomBytes(5).toString('hex'), rpcPort: port, p2pPort: port + 1, rpcUrl: `http://127.0.0.1:${port}`, ckbAddress: key.address, lockArg: key.lockArg, name: 'spare', handle: 'spare', setup: { status: 'starting', at: Date.now() } };
+    if (this.masterKey) s.nodePass = secrets.seal(this.masterKey, crypto.randomBytes(24).toString('hex'));
+    if (this.opts.mode !== 'mock') this.writeNodeFiles(s, key.privHex); // the key goes straight into the node's own key file
+    this.spares().push(s);
+    this.store.save();
+    return s;
+  }
+
+  async buildSpare(s) {
+    try {
+      if (!s.pubkey) {
+        this.setStep(s, 'starting');
+        await this.start(s, null); // key file already written by newSpare
+      } else if (this.opts.mode !== 'mock') {
+        try { await this.client(s).nodeInfo(); } catch { this.startNode(s); await this.waitFor(async () => this.client(s).nodeInfo(), 90, 'The spare wallet did not start.'); }
+      }
+      this.setStep(s, s.setup.funded ? 'connecting' : 'funding');
+      await this.fundAndConnect(s);
+    } catch (err) {
+      this.setStep(s, 'failed', { error: err.message });
+      throw err;
+    }
+  }
+
   client(user) {
     return new FiberClient(user.rpcUrl, `${user.name}'s wallet`);
   }
@@ -116,7 +210,7 @@ class WalletHost {
   // 1. Start the user's own Fiber node.
   async start(user, privHex) {
     if (this.opts.mode === 'mock') {
-      await this.hub.call('mock_add_node', { name: user.id, port: user.rpcPort });
+      await this.hub.call('mock_add_node', { name: user.nodeId || user.id, port: user.rpcPort });
     } else {
       this.writeNodeFiles(user, privHex);
       this.startNode(user);
@@ -133,7 +227,7 @@ class WalletHost {
     if (!user.setup.funded) {
       if (this.opts.mode !== 'mock') {
         await this.sendStarterCkb(user.ckbAddress);
-        await this.waitFor(async () => (await this.chainCapacity(user.lockArg)) >= this.opts.starterCkb, 600, 'The starter CKB did not arrive in 10 minutes.', 10);
+        await this.waitFor(async () => (await this.chainCapacity(user.lockArg)) >= this.opts.starterCkb, 600, 'The starter CKB did not arrive in 10 minutes.', 3);
       } else {
         await sleep(800);
       }
@@ -143,12 +237,13 @@ class WalletHost {
     if (!(await hasReady())) {
       if (this.opts.mode !== 'mock') {
         await this.hub.call('connect_peer', { address: localAddress(info, user.p2pPort) });
-        await sleep(3000);
+        await sleep(1500);
         await this.hub.call('open_channel', { pubkey: info.pubkey, funding_amount: ckbToHex(this.opts.channelCkb), public: true });
       }
-      await this.waitFor(hasReady, 1200, 'The payment channel was not ready after 20 minutes.', 10);
+      await this.waitFor(hasReady, 1200, 'The payment channel was not ready after 20 minutes.', 3);
     }
     this.setStep(user, 'ready');
+    if (user.spare) return; // a spare waits for its owner; the first CKB is sent when someone takes it
     // The user's first CKB to spend (what they asked for when they tapped "Add CKB").
     if (this.onReady) await this.onReady(user).catch((err) => console.error(`First CKB for ${user.handle} failed: ${err.message}`));
   }
@@ -171,7 +266,7 @@ class WalletHost {
   // ---------- real Fiber nodes ----------
 
   nodeDir(user) {
-    return path.join(this.opts.baseDir || path.join(this.dataDir, 'wallets'), user.id);
+    return path.join(this.opts.baseDir || path.join(this.dataDir, 'wallets'), user.nodeId || user.id);
   }
 
   writeNodeFiles(user, privHex) {
@@ -186,7 +281,8 @@ class WalletHost {
   }
 
   startNode(user) {
-    if (this.procs.has(user.id)) return;
+    const pid = user.nodeId || user.id;
+    if (this.procs.has(pid)) return;
     if (!this.opts.fnnPath || !fs.existsSync(this.opts.fnnPath)) throw new Error('walletHost.fnnPath does not point to fnn.exe.');
     const pass = user.nodePass ? secrets.open(this.masterKey, user.nodePass) : this.opts.password;
     if (!pass) throw new Error('walletHost.password is not set in config.json.');
@@ -200,13 +296,21 @@ class WalletHost {
     });
     // Answers fnn's one-time store migration question after a Fiber upgrade (non-breaking; backed up first).
     try { child.stdin.end('y\n'); } catch { /* already closed */ }
-    child.on('exit', () => this.procs.delete(user.id));
-    this.procs.set(user.id, child);
+    child.on('exit', () => this.procs.delete(pid));
+    this.procs.set(pid, child);
   }
 
   // After a restart of PayDuo, start every signed-up user's node again.
   async startAll() {
-    if (this.opts.mode === 'mock') return;
+    if (this.opts.mode === 'mock') {
+      this.fillPool();
+      return;
+    }
+    for (const s of this.spares()) {
+      if (!s.pubkey) continue; // never started: fillPool sets it up from scratch
+      try { await new FiberClient(s.rpcUrl, 'spare').nodeInfo(); } catch { try { this.startNode(s); } catch (err) { console.error(`Could not start a spare wallet: ${err.message}`); } }
+    }
+    this.fillPool();
     for (const u of this.users()) {
       try {
         await new FiberClient(u.rpcUrl, 'wallet').nodeInfo();
@@ -287,7 +391,7 @@ class WalletHost {
   }
 
   async status() {
-    const out = { mode: this.opts.mode, signupEnabled: this.enabled(), users: this.users().length };
+    const out = { mode: this.opts.mode, signupEnabled: this.enabled(), users: this.users().length, spares: this.spares().map((s) => ({ status: s.setup && s.setup.status, error: s.setup && s.setup.error })), poolSize: this.poolSize };
     if (this.opts.mode !== 'mock') {
       const f = this.funder();
       out.funderAddress = f.address;
@@ -350,6 +454,7 @@ class WalletHost {
 
   // Public, read-only evidence for judges: no names, no keys, no secrets.
   async proof(ours = new Set()) {
+    ours = new Set([...ours, ...this.spares().map((s) => s.pubkey).filter(Boolean)]);
     const out = { network: this.opts.network || 'testnet', mode: this.opts.mode, checkedAt: new Date().toISOString() };
     if (!this.hub) return out;
     try {

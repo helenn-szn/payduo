@@ -80,6 +80,7 @@
     "firstPort": 8300,
     "starterCkb": 200,
     "channelCkb": 1500,
+    "poolSize": 3,
     "fnnPath": "/app/bin/fnn",
     "configTemplate": "/app/bin/config/testnet/config.yml",
     "ckbCliPath": "/app/bin/ckb-cli",
